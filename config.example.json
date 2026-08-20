@@ -1,0 +1,7 @@
+{
+  "contacts": [
+    { "name": "Alice",      "enabled": true,  "color": "FF4D6D" },
+    { "name": "Bob",        "enabled": true,  "color": "4DA6FF" },
+    { "name": "Work Group", "enabled": false, "color": "66E0A3" }
+  ]
+}

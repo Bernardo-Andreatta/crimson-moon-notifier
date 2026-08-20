@@ -1,0 +1,9 @@
+# Personal contact list (names + colors) — keep private
+config.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Arduino build artifacts
+/build/
