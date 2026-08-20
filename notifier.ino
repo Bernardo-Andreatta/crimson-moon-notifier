@@ -52,6 +52,7 @@ struct Notif {
   time_t   when;  bool timed;
   uint16_t color;                 // prayer-light color for this notification
   uint32_t id;                    // stable id (survives shifting/regrouping)
+  bool     group;                 // true -> render as a shimmer star, not a circle
   int      lx, ly;                // light position
   bool     asleep;                // true = resting (dark) between appearances
   uint32_t bornAt, life, wake;    // bornAt/life = current glow; wake = when to reappear
@@ -271,6 +272,16 @@ void placeLight(Notif& n) {
   n.lx = 12; n.ly = 80;
 }
 static const uint32_t LIGHT_FADE = 800;             // fade in / fade out duration (ms)
+
+// ---- transient "save preview" lights (one per contact, triggered by the config UI) ----
+static const int MAXPV = 12;
+static const uint32_t PREVIEW_MS = 4500;
+struct PLight { int x, y; uint16_t color; };
+PLight   pv[MAXPV];
+int      pvN = 0;
+bool     pvActive = false;
+uint32_t pvBorn = 0, pvUntil = 0;
+
 void wakeLight(Notif& n) {                          // fresh spot, begin a long glow
   placeLight(n);
   n.bornAt = millis();
@@ -281,6 +292,14 @@ void initLight(Notif& n) {                          // freshly-arrived: appear s
   n.asleep = true;
   n.wake = millis() + random(200, 1500);
   n.lx = -100; n.ly = -100;
+}
+// a 4-point shimmer star (group-chat lights use this instead of a circle)
+void drawStar4(int cx, int cy, int R, uint16_t color) {
+  int w = R * 3 / 10; if (w < 1) w = 1;
+  tft.fillTriangle(cx, cy - R, cx - w, cy, cx + w, cy, color);   // up point
+  tft.fillTriangle(cx, cy + R, cx - w, cy, cx + w, cy, color);   // down point
+  tft.fillTriangle(cx - R, cy, cx, cy - w, cx, cy + w, color);   // left point
+  tft.fillTriangle(cx + R, cy, cx, cy - w, cx, cy + w, color);   // right point
 }
 void renderLights() {
   uint32_t ms = millis();
@@ -305,8 +324,43 @@ void renderLights() {
     paintBg(n.lx - hw, n.ly - hw, 2 * hw, 2 * hw);
     if (t < 0.04f) continue;
     int r = 2 + (int)(4 * t + 0.5f);
-    tft.fillCircle(n.lx, n.ly, r + 2, lerpC(scaleC(n.color, 0.05f), scaleC(n.color, 0.45f), t));
-    tft.fillCircle(n.lx, n.ly, r,     lerpC(scaleC(n.color, 0.12f), n.color, t));
+    uint16_t glow = lerpC(scaleC(n.color, 0.05f), scaleC(n.color, 0.45f), t);
+    uint16_t core = lerpC(scaleC(n.color, 0.12f), n.color, t);
+    if (n.group) { drawStar4(n.lx, n.ly, r + 2, glow); drawStar4(n.lx, n.ly, r, core); }
+    else         { tft.fillCircle(n.lx, n.ly, r + 2, glow); tft.fillCircle(n.lx, n.ly, r, core); }
+  }
+}
+
+// ---- transient save-preview lights (plain circles, one per saved contact color) ----
+void placePreview(int i) {
+  for (int tries = 0; tries < 140; tries++) {
+    int x = random(12, 308), y = random(12, 138);
+    if (!orbSafe(x, y)) continue;
+    bool clash = false;
+    for (int j = 0; j < i; j++) {
+      int dx = x - pv[j].x, dy = y - pv[j].y;
+      if (dx * dx + dy * dy < LIGHT_SEP * LIGHT_SEP) { clash = true; break; }
+    }
+    if (!clash) { pv[i].x = x; pv[i].y = y; return; }
+  }
+  pv[i].x = 12; pv[i].y = 80;
+}
+void renderPreview() {
+  uint32_t ms = millis();
+  uint32_t e = ms - pvBorn;
+  float env;
+  if (e < LIGHT_FADE)                    env = (float)e / LIGHT_FADE;
+  else if (e < PREVIEW_MS - LIGHT_FADE)  env = 1.0f;
+  else                                   env = (float)(PREVIEW_MS - e) / LIGHT_FADE;
+  if (env < 0) env = 0; else if (env > 1) env = 1;
+  float shimmer = 0.82f + 0.18f * (0.5f + 0.5f * sinf((float)(ms % 1500) / 1500.0f * 6.2831853f));
+  float t = env * shimmer;
+  for (int i = 0; i < pvN; i++) {
+    int hw = 10; paintBg(pv[i].x - hw, pv[i].y - hw, 2 * hw, 2 * hw);
+    if (t < 0.04f) continue;
+    int r = 2 + (int)(4 * t + 0.5f);
+    tft.fillCircle(pv[i].x, pv[i].y, r + 2, lerpC(scaleC(pv[i].color, 0.05f), scaleC(pv[i].color, 0.45f), t));
+    tft.fillCircle(pv[i].x, pv[i].y, r,     lerpC(scaleC(pv[i].color, 0.12f), pv[i].color, t));
   }
 }
 
@@ -401,13 +455,14 @@ void drawNotification(const String& title, const String& message,
 }
 
 // ---------- notification history ----------
-void pushNotif(const String& t, const String& b, uint16_t color) {
+void pushNotif(const String& t, const String& b, uint16_t color, bool group) {
   for (int i = (notifCount < MAXN ? notifCount : MAXN - 1); i > 0; i--) history[i] = history[i - 1];
   history[0].title = t;
   history[0].body  = b;
   history[0].when  = time(nullptr);
   history[0].timed = timeSynced;
   history[0].color = color;
+  history[0].group = group;
   history[0].id    = nextId++;
   initLight(history[0]);
   if (notifCount < MAXN) notifCount++;
@@ -539,6 +594,25 @@ void handleButtons() {
   if (b == BTN_SHORT) doBottomAction(); else if (b == BTN_LONG) clearCurrentNotif();
 }
 
+// ---- config-UI save preview: one transient light per saved contact color ----
+void handlePreview(String rest) {
+  rest.trim();
+  pvN = 0;
+  int i = 0;
+  while (i < (int)rest.length() && pvN < MAXPV) {
+    int sp = rest.indexOf(' ', i);
+    String tok = (sp < 0) ? rest.substring(i) : rest.substring(i, sp);
+    i = (sp < 0) ? rest.length() : sp + 1;
+    tok.trim();
+    if (tok.length() >= 6) { pv[pvN].color = hexColor(tok, C_LIGHT_DEF); placePreview(pvN); pvN++; }
+  }
+  if (pvN == 0) return;
+  pvActive = true; pvBorn = millis(); pvUntil = pvBorn + PREVIEW_MS;
+  page = PAGE_HOME;
+  drawScene();
+  Serial.print("PREVIEW "); Serial.println(pvN);
+}
+
 // ---------- serial line handling ----------
 void handleLine(String line) {
   // trim only outer whitespace; control separators (\x1f \x1e) are not whitespace
@@ -556,13 +630,19 @@ void handleLine(String line) {
     return;
   }
 
-  String title, colorStr, message;
+  if (line.startsWith("~PREVIEW")) { handlePreview(line.substring(8)); return; }
+
+  String title, colorStr, kind, message;
   int s1 = line.indexOf(FSEP);
-  if (s1 >= 0) {                              // new format: title \x1f color \x1f message
+  if (s1 >= 0) {                              // title \x1f color [\x1f kind] \x1f message
     title = line.substring(0, s1);
     int s2 = line.indexOf(FSEP, s1 + 1);
-    if (s2 >= 0) { colorStr = line.substring(s1 + 1, s2); message = line.substring(s2 + 1); }
-    else         { colorStr = "";             message = line.substring(s1 + 1); }
+    if (s2 >= 0) {
+      colorStr = line.substring(s1 + 1, s2);
+      int s3 = line.indexOf(FSEP, s2 + 1);
+      if (s3 >= 0) { kind = line.substring(s2 + 1, s3); message = line.substring(s3 + 1); }
+      else         { message = line.substring(s2 + 1); }     // 3-field (no kind)
+    } else { message = line.substring(s1 + 1); }
   } else {                                    // legacy: title|message
     int p = line.indexOf('|');
     if (p >= 0) { title = line.substring(0, p); message = line.substring(p + 1); }
@@ -573,9 +653,10 @@ void handleLine(String line) {
   message.replace(NLENC, '\n');               // decode internal newlines
 
   uint16_t col = hexColor(colorStr, C_LIGHT_DEF);
+  bool group = (kind == "g");
   uint32_t viewedId = 0;                    // remember our spot so regrouping doesn't move us
   if (page == PAGE_NOTIF && orderN > 0 && cursor < orderN) viewedId = history[order[cursor]].id;
-  pushNotif(title, message, col);
+  pushNotif(title, message, col, group);
   rebuildOrder();
   if (page == PAGE_NOTIF) {
     int p = (viewedId != 0) ? orderPosOfId(viewedId) : -1;
@@ -655,7 +736,12 @@ void loop() {
       static int lastMin = -1;
       if (t.tm_min != lastMin) { lastMin = t.tm_min; updateTime(false, &t); updateBottom(&t); }
     }
-    // one prayer light per stored notification
-    if (notifCount > 0 && nowMs - orbTick >= 60) { orbTick = nowMs; renderLights(); }
+    // a save-preview burst takes over the light layer while active
+    if (pvActive) {
+      if (nowMs >= pvUntil) { pvActive = false; drawScene(); }
+      else if (nowMs - orbTick >= 60) { orbTick = nowMs; renderPreview(); }
+    } else if (notifCount > 0 && nowMs - orbTick >= 60) {
+      orbTick = nowMs; renderLights();               // one prayer light per stored notification
+    }
   }
 }

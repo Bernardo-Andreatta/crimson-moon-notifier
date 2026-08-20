@@ -52,12 +52,12 @@ def local_epoch():
     return int(time.time()) + (lt.tm_gmtoff or 0)
 
 
-def encode(title, body, color):
+def encode(title, body, color, kind=""):
     title = title.replace(FSEP, " ").replace(NLENC, " ").replace("\r", " ").replace("\n", " ").strip()
     body = body.replace(FSEP, " ")
     body = body.replace("\r\n", NLENC).replace("\r", NLENC).replace("\n", NLENC)
     color = (color or "").replace("#", "").strip()
-    return f"{title}{FSEP}{color}{FSEP}{body}"
+    return f"{title}{FSEP}{color}{FSEP}{kind}{FSEP}{body}"
 
 
 def main():
@@ -66,6 +66,7 @@ def main():
     p.add_argument("--baud", type=int, default=115200)
     p.add_argument("--title", default="Revelation")
     p.add_argument("--color", default="", help="prayer-light color as RRGGBB hex")
+    p.add_argument("--group", action="store_true", help="render as a shimmer star (group message)")
     p.add_argument("--sync-only", action="store_true", help="only set the clock")
     p.add_argument("--no-sync", action="store_true", help="skip the clock sync")
     p.add_argument("message", nargs="*", help="Message text (\\n becomes a line break)")
@@ -90,8 +91,8 @@ def main():
             msg = " ".join(args.message) if args.message else \
                 "The Fool greets you from beyond the fog."
             msg = msg.replace("\\n", "\n")            # let CLI \n become a real newline
-            send_line(ser, encode(args.title, msg, args.color))
-            print(f"Sent: {args.title} ({args.color or 'default color'})")
+            send_line(ser, encode(args.title, msg, args.color, "g" if args.group else ""))
+            print(f"Sent: {args.title} ({args.color or 'default color'}{', group' if args.group else ''})")
 
         deadline = time.time() + 1.5
         while time.time() < deadline:

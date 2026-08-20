@@ -108,13 +108,14 @@ FSEP = "\x1f"
 NLENC = "\x1e"
 
 
-def encode(title, body, color):
+def encode(title, body, color, kind=""):
     title = (title or "").replace(FSEP, " ").replace(NLENC, " ")
     title = title.replace("\r", " ").replace("\n", " ").strip()
     body = (body or "").replace(FSEP, " ")
     body = body.replace("\r\n", NLENC).replace("\r", NLENC).replace("\n", NLENC)
     color = (color or "").replace("#", "").strip()
-    return f"{title}{FSEP}{color}{FSEP}{body}"
+    kind = (kind or "").strip()
+    return f"{title}{FSEP}{color}{FSEP}{kind}{FSEP}{body}"
 
 
 def match_contact(title, body, allow):
@@ -124,6 +125,15 @@ def match_contact(title, body, allow):
         if c["name"] and c["name"].lower() in hay:
             return c
     return None
+
+
+def is_group_msg(title, matched):
+    """Group toasts show the GROUP as the title and the sender inside the body; direct
+    chats show the contact as the title. So if the matched contact isn't in the title,
+    it matched via the body sender -> it's a group message."""
+    if not matched:
+        return False
+    return matched["name"].lower() not in (title or "").lower()
 
 
 # ---------- notification extraction ----------
@@ -258,6 +268,11 @@ async def cmd_watch(port, baud, contacts, poll):
         if is_whatsapp(app) and title.lower() not in GENERIC_TITLES:
             seen_keys.add(content_key(n, title, body))
 
+    try:
+        last_cfg_mtime = os.path.getmtime(CONFIG_PATH)   # a config save -> preview burst
+    except OSError:
+        last_cfg_mtime = None
+
     while True:
         ensure_serial()
 
@@ -279,6 +294,18 @@ async def cmd_watch(port, baud, contacts, poll):
             toasts = []
 
         allow, has_filter = resolve_allowlist(contacts)   # re-read config live (mtime-cached)
+
+        # config saved (settings UI) -> flash one preview light per contact color
+        try:
+            m = os.path.getmtime(CONFIG_PATH)
+        except OSError:
+            m = None
+        if m is not None and m != last_cfg_mtime:
+            last_cfg_mtime = m
+            colors = [c["color"].replace("#", "") for c in allow if c.get("color")]
+            if colors and ser is not None:
+                forward("~PREVIEW " + " ".join(colors))
+
         current = set()
         for n in toasts:
             app, title, body = extract(n)
@@ -293,7 +320,8 @@ async def cmd_watch(port, baud, contacts, poll):
                 continue
             seen_keys.add(key)
             color = match["color"] if match else ""
-            forward(encode(title, body, color))
+            kind = "g" if is_group_msg(title, match) else ""
+            forward(encode(title, body, color, kind))
 
         # forget a message only after its PC toast is gone, so WhatsApp re-raising older
         # unread toasts (with fresh ids) can't repeat them; a truly new identical message later
