@@ -548,16 +548,16 @@ void clearCurrentNotif() {                 // long-press: drop the visible notif
     Serial.println("CLEARED 1");
   }
 }
-void clearAllNotifs() {                    // both buttons held: wipe everything, from any page
+void clearAllNotifs() {                    // long-press on Home: wipe everything
   notifCount = 0; orderN = 0; cursor = 0;
   page = PAGE_HOME;
   drawScene();
   Serial.println("CLEARED ALL");
 }
 
-// ---------- buttons (active-low; short tap navigates, long hold clears) ----------
+// ---------- buttons (active-low; short tap navigates; long-press: clear-ALL on Home,
+//            clear-the-viewed-one on the Notifications page) ----------
 static const uint32_t LONG_MS = 650;
-static const uint32_t BOTH_MS = 900;       // both buttons held together -> clear ALL
 static const uint32_t DEBOUNCE_MS = 30;
 BtnEvent pollButton(uint8_t pin, bool& prevDown, uint32_t& downAt, bool& longFired) {
   bool down = (digitalRead(pin) == LOW);
@@ -572,26 +572,15 @@ BtnEvent pollButton(uint8_t pin, bool& prevDown, uint32_t& downAt, bool& longFir
   prevDown = down;
   return ev;
 }
+void longPressClear() {                    // Home -> clear all; Notifications -> clear the viewed one
+  if (page == PAGE_HOME) { if (notifCount > 0) clearAllNotifs(); }
+  else                   clearCurrentNotif();
+}
 void handleButtons() {
-  bool top = (digitalRead(BTN_TOP_PIN) == LOW);
-  bool bot = (digitalRead(BTN_BOTTOM_PIN) == LOW);
-  uint32_t ms = millis();
-  static bool bothActive = false, bothFired = false;
-  static uint32_t bothDownAt = 0;
-
-  if (top && bot) {                         // both held -> clear ALL after BOTH_MS (any page)
-    if (!bothActive) { bothActive = true; bothDownAt = ms; bothFired = false; }
-    if (!bothFired && (ms - bothDownAt) >= BOTH_MS) { bothFired = true; clearAllNotifs(); }
-    topLongFired = botLongFired = true;     // neutralize single-button actions for this hold
-    topPrev = botPrev = true;
-    return;
-  }
-  bothActive = false;
-
   BtnEvent t = pollButton(BTN_TOP_PIN, topPrev, topDownAt, topLongFired);
-  if (t == BTN_SHORT) doTopAction(); else if (t == BTN_LONG) clearCurrentNotif();
+  if (t == BTN_SHORT) doTopAction(); else if (t == BTN_LONG) longPressClear();
   BtnEvent b = pollButton(BTN_BOTTOM_PIN, botPrev, botDownAt, botLongFired);
-  if (b == BTN_SHORT) doBottomAction(); else if (b == BTN_LONG) clearCurrentNotif();
+  if (b == BTN_SHORT) doBottomAction(); else if (b == BTN_LONG) longPressClear();
 }
 
 // ---- config-UI save preview: one transient light per saved contact color ----
