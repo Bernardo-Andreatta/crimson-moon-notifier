@@ -5,6 +5,9 @@
 //
 //  Serial protocol (one record per line, newline-terminated):
 //    ~SYNC <epoch_seconds_local>          -> set the clock
+//    ~ALARM <colorRRGGBB>\x1f<title>\x1f<message>
+//         -> raise a full-screen "danger premonition" (clears only when BOTH
+//            buttons are held ~1.5 s); message newlines encoded as \x1e
 //    <title>\x1f<colorRRGGBB>\x1f<message> -> store a notification
 //         (message newlines encoded as \x1e ; color may be empty)
 //    <title>|<message>                    -> legacy form (no color)
@@ -80,6 +83,17 @@ enum BtnEvent { BTN_NONE, BTN_SHORT, BTN_LONG };
 bool     topPrev = false, botPrev = false, topLongFired = false, botLongFired = false;
 uint32_t topDownAt = 0, botDownAt = 0;
 
+// ---------- danger premonition (full-screen alarm) ----------
+// A reminder that has come due: a pulsing crimson takeover that ignores normal
+// navigation and clears only when BOTH buttons are held for ALARM_DISMISS_MS.
+bool     alarmActive = false;
+String   alarmTitle, alarmBody;
+uint16_t alarmColor = 0;
+bool     alarmSmallFont = false;
+uint32_t alarmBornAt = 0, alarmFrameAt = 0;
+uint32_t bothDownSince = 0;                 // 0 = both buttons not currently down
+static const uint32_t ALARM_DISMISS_MS = 1500;   // hold both this long to dispel
+
 // ---- notification body panel + slow auto-scroll ----
 static const int BODY_X = 12, BODY_Y = 60, BODY_W = 296, BODY_H = 106;
 static const int BODY_PAD = 6, BODY_LH = 19, MAXLINES = 48;
@@ -87,6 +101,8 @@ TFT_eSprite bodySpr = TFT_eSprite(&tft);   // off-screen buffer for smooth scrol
 String   scrollLines[MAXLINES];
 int      scrollN = 0, scrollY = 0, scrollMax = 0;
 bool     scrollActive = false;
+String   alarmLines[MAXLINES];             // wrapped body lines for the alarm screen
+int      alarmLineN = 0;
 int      scrollPhase = 0;                  // 0 hold-top, 1 scrolling, 2 hold-bottom
 uint32_t scrollPhaseUntil = 0, scrollStepAt = 0;
 
@@ -377,8 +393,8 @@ void drawScene() {
 }
 
 // ---------- notification body: word-wrap, hard-break long tokens, honor newlines ----------
-int wrapText(const String& text, int maxW, String out[], int maxLines) {
-  tft.setFreeFont(&FreeSerif9pt7b);
+int wrapText(const String& text, int maxW, String out[], int maxLines, const GFXfont* font) {
+  tft.setFreeFont(font);
   int n = 0, i = 0, L = text.length();
   String line = "";
   while (i < L && n < maxLines) {
@@ -446,7 +462,7 @@ void drawNotification(const String& title, const String& message,
 
   tft.drawRect(BODY_X - 1, BODY_Y - 1, BODY_W + 2, BODY_H + 2, C_GOLD_DK);
 
-  scrollN = wrapText(message, BODY_W - 2 * BODY_PAD, scrollLines, MAXLINES);
+  scrollN = wrapText(message, BODY_W - 2 * BODY_PAD, scrollLines, MAXLINES, &FreeSerif9pt7b);
   int contentH = scrollN * BODY_LH, viewH = BODY_H - 2 * BODY_PAD;
   scrollMax = (contentH > viewH) ? (contentH - viewH) : 0;
   scrollY = 0;
@@ -602,6 +618,130 @@ void handlePreview(String rest) {
   Serial.print("PREVIEW "); Serial.println(pvN);
 }
 
+// ---------- danger premonition (full-screen alarm) ----------
+// a warning triangle with a centered exclamation
+void drawWarnTriangle(int cx, int topY, int half, int h, uint16_t fill, uint16_t mark) {
+  tft.fillTriangle(cx, topY, cx - half, topY + h, cx + half, topY + h, fill);
+  tft.drawTriangle(cx, topY, cx - half, topY + h, cx + half, topY + h, C_CRIMSON_DK);
+  int barTop = topY + (int)(h * 0.33f), barH = (int)(h * 0.34f);
+  tft.fillRect(cx - 2, barTop, 4, barH, mark);
+  tft.fillCircle(cx, topY + (int)(h * 0.82f), 2, mark);
+}
+
+void enterAlarm(const String& title, const String& body, uint16_t color) {
+  alarmActive  = true;
+  alarmTitle   = title;
+  alarmBody    = body;
+  alarmColor   = color;
+  alarmBornAt  = millis();
+  alarmFrameAt = 0;                 // force an immediate first frame
+  bothDownSince = 0;
+  scrollActive = false;
+
+  // wrap the body: bold 12pt if it fits in a few lines, else fall back to 9pt
+  alarmSmallFont = false;
+  alarmLineN = wrapText(alarmBody, SCR_W - 44, alarmLines, MAXLINES, &FreeSerifBold12pt7b);
+  int maxBody = 3;
+  if (alarmLineN > maxBody) {
+    alarmSmallFont = true; maxBody = 4;
+    alarmLineN = wrapText(alarmBody, SCR_W - 36, alarmLines, MAXLINES, &FreeSerif9pt7b);
+  }
+  if (alarmLineN > maxBody) { alarmLines[maxBody - 1] += " ..."; alarmLineN = maxBody; }
+}
+
+void dismissAlarm() {
+  alarmActive = false;
+  pushNotif(alarmTitle, alarmBody, alarmColor, false);   // keep it as a stored revelation
+  rebuildOrder();
+  // swallow the release of the two held buttons so it can't trigger a normal action
+  topPrev = (digitalRead(BTN_TOP_PIN) == LOW);
+  botPrev = (digitalRead(BTN_BOTTOM_PIN) == LOW);
+  topLongFired = botLongFired = true;
+  redrawCurrentPage();
+  Serial.println("ALARM DISMISSED");
+}
+
+// pulse the whole screen so the omen is impossible to miss; text stays legible
+void renderAlarmFrame() {
+  uint32_t ms = millis();
+  float ph = (float)((ms - alarmBornAt) % 1000) / 1000.0f;
+  float pulse = 0.5f - 0.5f * cosf(ph * 6.2831853f);          // 0..1..0 each second
+
+  uint16_t bg  = lerpC(tft.color565(24, 0, 3), tft.color565(150, 12, 14), pulse);
+  tft.fillScreen(bg);
+  uint16_t brd = lerpC(tft.color565(120, 8, 10), tft.color565(255, 96, 78), pulse);
+  for (int i = 0; i < 6; i++) tft.drawRect(i, i, SCR_W - 2 * i, SCR_H - 2 * i, brd);
+
+  uint16_t warn = lerpC(C_GOLD_DK, tft.color565(255, 220, 120), pulse);
+  drawWarnTriangle(SCR_W / 2, 6, 20, 28, warn, tft.color565(30, 0, 4));
+
+  // title
+  tft.setFreeFont(&FreeSerifBold12pt7b);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(C_GOLD);
+  tft.drawString(alarmTitle, SCR_W / 2, 40);
+
+  // body, vertically centered in the middle band
+  const int TOP = 66, BOT = 144;
+  const int LH = alarmSmallFont ? 20 : 24;
+  tft.setFreeFont(alarmSmallFont ? &FreeSerif9pt7b : &FreeSerifBold12pt7b);
+  tft.setTextColor(C_PARCH);
+  int blockH = alarmLineN * LH;
+  int y = TOP + ((BOT - TOP) - blockH) / 2 + LH / 2;
+  for (int i = 0; i < alarmLineN; i++) {
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString(alarmLines[i], SCR_W / 2, y);
+    y += LH;
+  }
+
+  // bottom: dispel hint, or a progress bar while both buttons are held
+  if (bothDownSince != 0) {
+    float frac = (float)(ms - bothDownSince) / (float)ALARM_DISMISS_MS;
+    if (frac > 1.0f) frac = 1.0f;
+    int bx = 60, bw = 200, by = 150, bh = 12;
+    tft.drawRect(bx, by, bw, bh, C_GOLD);
+    tft.fillRect(bx + 2, by + 2, (int)((bw - 4) * frac), bh - 4, C_GOLD);
+  } else {
+    uint16_t hint = lerpC(C_CRIMSON_HI, C_GOLD, pulse);
+    tft.setFreeFont(&FreeSerifItalic9pt7b);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(hint);
+    tft.drawString("hold BOTH keys to dispel the omen", SCR_W / 2, 156);
+  }
+}
+
+// dismiss only when BOTH buttons are held continuously for ALARM_DISMISS_MS
+void handleAlarmButtons() {
+  bool bothDown = (digitalRead(BTN_TOP_PIN) == LOW) && (digitalRead(BTN_BOTTOM_PIN) == LOW);
+  uint32_t ms = millis();
+  if (bothDown) {
+    if (bothDownSince == 0) bothDownSince = ms;
+    if (ms - bothDownSince >= ALARM_DISMISS_MS) dismissAlarm();
+  } else {
+    bothDownSince = 0;
+  }
+}
+
+// parse "~ALARM " payload: "<color>\x1f<title>\x1f<body>"
+void handleAlarm(String rest) {
+  String color, title, body;
+  int s1 = rest.indexOf(FSEP);
+  if (s1 >= 0) {
+    color = rest.substring(0, s1);
+    int s2 = rest.indexOf(FSEP, s1 + 1);
+    if (s2 >= 0) { title = rest.substring(s1 + 1, s2); body = rest.substring(s2 + 1); }
+    else         { title = rest.substring(s1 + 1); }
+  } else {
+    body = rest;
+  }
+  title.trim();
+  if (title.length() == 0) title = "Reminder";
+  body.replace(NLENC, '\n');
+  uint16_t col = hexColor(color, C_CRIMSON_HI);        // ominous crimson by default
+  enterAlarm(title, body, col);
+  Serial.print("ALARM: "); Serial.println(title);
+}
+
 // ---------- serial line handling ----------
 void handleLine(String line) {
   // trim only outer whitespace; control separators (\x1f \x1e) are not whitespace
@@ -620,6 +760,8 @@ void handleLine(String line) {
   }
 
   if (line.startsWith("~PREVIEW")) { handlePreview(line.substring(8)); return; }
+
+  if (line.startsWith("~ALARM ")) { handleAlarm(line.substring(7)); return; }
 
   String title, colorStr, kind, message;
   int s1 = line.indexOf(FSEP);
@@ -697,6 +839,16 @@ void loop() {
       rxBuffer += c;
       if (rxBuffer.length() > 600) rxBuffer = rxBuffer.substring(rxBuffer.length() - 600);
     }
+  }
+
+  // a danger premonition takes over everything until both keys dispel it
+  if (alarmActive) {
+    handleAlarmButtons();
+    if (alarmActive) {                       // still up (not just dismissed)
+      uint32_t ms = millis();
+      if (ms - alarmFrameAt >= 45) { alarmFrameAt = ms; renderAlarmFrame(); }
+    }
+    return;
   }
 
   handleButtons();

@@ -1,6 +1,9 @@
 # Personal contact list (names + colors) — keep private
 config.json
 
+# Personal reminders — keep private
+reminders.json
+
 # Python
 __pycache__/
 *.pyc

@@ -31,6 +31,8 @@ from winsdk.windows.ui.notifications.management import (
     UserNotificationListener, UserNotificationListenerAccessStatus)
 from winsdk.windows.ui.notifications import NotificationKinds, KnownNotificationBindings
 
+import reminders as R   # danger-premonition reminder store + alarm encoding
+
 ESP_VID = 0x303A   # Espressif USB vendor id (T-Display-S3 native USB-Serial/JTAG)
 
 
@@ -287,6 +289,18 @@ async def cmd_watch(port, baud, contacts, poll):
                 except Exception:
                     pass
                 ser = None
+
+        # fire any due reminders as full-screen "danger premonition" alarms.
+        # only when the board is connected -- otherwise leave them armed so they
+        # surface when it reconnects (repeats advance past now, so no pile-up).
+        if ser is not None:
+            rem = R.load()
+            due, changed = R.collect_due(rem)
+            if changed:
+                R.save(rem)
+            for d in due:
+                forward(R.encode_alarm(d.get("title", "Reminder"),
+                                       d.get("text", ""), d.get("color")))
 
         try:
             toasts = await listener.get_notifications_async(NotificationKinds.TOAST)

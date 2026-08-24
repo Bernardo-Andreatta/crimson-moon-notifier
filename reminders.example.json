@@ -1,0 +1,6 @@
+{
+  "reminders": [
+    { "id": 1, "title": "Reminder", "text": "Take the potion", "when": "2026-12-31T23:59:00", "color": "9A2634", "repeat": "none",     "fired": false },
+    { "id": 2, "title": "Work",     "text": "Stand-up",        "when": "2026-12-31T09:30:00", "color": "FF4D6D", "repeat": "weekdays", "fired": false }
+  ]
+}

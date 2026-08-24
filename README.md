@@ -6,8 +6,12 @@ sphere-shaded crimson-moon clock, and messages from a chosen set of WhatsApp con
 as pulsating, per-contact–colored **“prayer lights”** drifting around the moon — read them
 with the two side buttons.
 
+It also raises **danger premonitions**: reminders you set on the PC surface at their due time
+as a full-screen, pulsing crimson warning that can only be dispelled by holding *both* buttons.
+
 It works over plain USB serial: a small Python bridge on the PC reads Windows notifications
-and forwards the ones you care about to the board. No Wi-Fi, no cloud, no accounts.
+and forwards the ones you care about to the board. No Wi-Fi, no cloud, no accounts — reminders
+are a local file the bridge checks, not a Windows scheduler, so they follow the same ethos.
 
 ---
 
@@ -25,6 +29,9 @@ Windows Action Center ──► wa_bridge.py (PC) ──USB serial──► noti
 - **`settings_ui.py`** — a tiny Tkinter GUI to pick which contacts are allowed and their
   light colors (writes `config.json`, which the bridge live-reloads).
 - **`notify.py`** — a manual sender for testing (send any title/message/color to the board).
+- **`reminders.py` / `remind.py` / `reminders_ui.py`** — the reminder store (module), a CLI,
+  and a Tkinter GUI. They write `reminders.json`; the bridge fires whatever is due as a
+  danger-premonition alarm.
 
 The board has no battery-backed clock, so the PC pushes the current time over serial; the
 clock re-syncs automatically whenever the bridge (re)connects.
@@ -106,6 +113,43 @@ them from the notification center and lights the board.
 
 ---
 
+## Reminders — danger premonitions
+
+Set a reminder on the PC; when its time comes the board raises a full-screen, pulsing crimson
+warning with a gold warning-triangle. It ignores normal navigation and **clears only when you
+hold both buttons (~1.5 s)** — a progress bar fills as you hold. The dispelled premonition is
+then kept as a stored revelation you can browse.
+
+The running bridge (`wa_bridge.py --watch`) fires due reminders automatically — no extra
+process. If the board is unplugged when one comes due, it waits and surfaces on reconnect.
+
+**CLI (`remind.py`):**
+
+```bash
+python remind.py add "Take the potion" --in 30m
+python remind.py add "Ritual at dusk"  --at "18:00" --color FF4D6D
+python remind.py add "Stand-up"         --at "09:30" --repeat weekdays --title "Work"
+python remind.py list
+python remind.py rm 3
+python remind.py test "The fog thickens tonight"   # preview an alarm now (not stored)
+```
+
+- `--in` — a duration: `30m`, `2h`, `1h30m`, `1d`, or a bare number (minutes).
+- `--at` — a wall-clock time: `2026-08-24 18:00`, `24/08 18:00`, or `18:00` (today, or tomorrow
+  if already past).
+- `--repeat` — `none` (default), `daily`, `weekdays`, or `weekly`.
+
+**GUI:**
+
+```bash
+python reminders_ui.py
+```
+
+Reminders live in `reminders.json` (git-ignored, like `config.json`); see
+`reminders.example.json` for the shape.
+
+---
+
 ## Using the device
 
 | Gesture | Action |
@@ -114,6 +158,7 @@ them from the notification center and lights the board.
 | short tap **BOOT** | step through stored notifications |
 | long-press either (~0.65 s) | clear the notification you're viewing |
 | hold **both** (~0.9 s) | clear **all** notifications (from any screen) |
+| hold **both** (~1.5 s) during an alarm | dispel a danger premonition |
 
 Notifications are grouped by sender when browsing, so a message that arrives mid-spree from
 someone else doesn't split a thread. Each stored notification owns one prayer light in its
@@ -127,6 +172,8 @@ auto-scroll.
 One record per line, newline-terminated:
 
 - `~SYNC <epoch_seconds_local>` — set the clock.
+- `~ALARM <colorRRGGBB>\x1f<title>\x1f<message>` — raise a danger premonition (full-screen
+  alarm; message newlines encoded as `\x1e`). Cleared only by holding both buttons.
 - `<title>\x1f<colorRRGGBB>\x1f<message>` — a notification (message newlines encoded as
   `\x1e`; color may be empty). `<title>|<message>` is also accepted (no color).
 
