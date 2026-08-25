@@ -22,10 +22,34 @@ syncs the board to local time). Both remind.py (the CLI/GUI) and wa_bridge.py
 import json
 import os
 import re
+import sys
 from datetime import datetime, timedelta
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REMINDERS_PATH = os.path.join(HERE, "reminders.json")
+
+def _base_dir():
+    """Folder holding reminders.json -- shared by the bridge and the app.
+
+    The bridge and config.json live in this project folder, and reminders.json
+    sits alongside them. Resolution order:
+      1. $CRIMSON_NOTIFIER_HOME (explicit override),
+      2. when running as the packaged .exe, the baked-in `_home.HOME` that
+         build_app.py wrote (so the .exe points back at this install wherever
+         it is placed), falling back to the .exe's own folder,
+      3. otherwise this file's directory (the normal run-from-source case).
+    """
+    env = os.environ.get("CRIMSON_NOTIFIER_HOME")
+    if env:
+        return env
+    if getattr(sys, "frozen", False):          # packaged app
+        try:
+            from _home import HOME
+            return HOME
+        except Exception:
+            return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+REMINDERS_PATH = os.path.join(_base_dir(), "reminders.json")
 
 # serial record separators (must match notifier.ino / wa_bridge.py)
 FSEP = "\x1f"
@@ -47,6 +71,7 @@ def load():
 
 
 def save(reminders):
+    os.makedirs(os.path.dirname(REMINDERS_PATH), exist_ok=True)
     with open(REMINDERS_PATH, "w", encoding="utf-8") as f:
         json.dump({"reminders": reminders}, f, indent=2, ensure_ascii=False)
 
