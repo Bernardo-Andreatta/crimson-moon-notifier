@@ -103,10 +103,10 @@ uint16_t moonBuf[MOON_D * MOON_D];          // cached shaded moon (0 == transpar
 bool     moonBufReady = false;
 TFT_eSprite fogSpr = TFT_eSprite(&tft);
 bool     fogSprReady = false;
-static const int NFOG = 30;
-struct Wisp { float ang, rf; int size; float op; };   // static geometry
-Wisp     wisps[NFOG];
-bool     wispsReady = false;
+// the fog is a smooth static density field (0..255 per pixel) computed once, so
+// it reads as a continuous bank -- no visible blobs.
+uint8_t  fogA[FOG_W * FOG_H];
+bool     fogFieldReady = false;
 
 // ---- notification body panel + slow auto-scroll ----
 static const int BODY_X = 12, BODY_Y = 60, BODY_W = 296, BODY_H = 106;
@@ -672,17 +672,49 @@ void computeMoonBuf() {
   moonBufReady = true;
 }
 
-void initWisps() {
-  // a static fog RING encircling the moon: many small wisps evenly spaced around
-  // 360 deg, packed tightly at ~the moon's rim (two closely-offset radii) so they
-  // overlap into a smooth continuous band rather than a lumpy cloud.
-  for (int i = 0; i < NFOG; i++) {
-    wisps[i].ang  = 6.2831853f * i / NFOG;                 // even spacing -> ring
-    wisps[i].rf   = 1.00f + (i % 2) * 0.09f;               // 1.00 / 1.09 (thin band)
-    wisps[i].size = 14 + (i % 2) * 2;                      // 14 / 16 px (small = tidy ring)
-    wisps[i].op   = 0.74f + (i % 2) * 0.05f;               // 0.74 / 0.79 (dense)
+static inline float sstep(float a, float b, float x) {
+  if (x < a) return 0.0f;
+  if (x > b) return 1.0f;
+  float t = (x - a) / (b - a);
+  return t * t * (3.0f - 2.0f * t);
+}
+
+// Precompute the fog density: a smooth bank hugging the LOWER rim of the moon
+// and rising up both flanks, with the top left clear and a faint channel down
+// the bottom-centre. Computed once (static), in fog-sprite pixel coordinates.
+void computeFogField() {
+  for (int sy = 0; sy < FOG_H; sy++) {
+    for (int sx = 0; sx < FOG_W; sx++) {
+      float dx = (float)((sx + FOG_X) - MOON_X);
+      float dy = (float)((sy + FOG_Y) - MOON_Y);
+      float r  = sqrtf(dx * dx + dy * dy);
+      float ny = dy / (r > 1.0f ? r : 1.0f);          // -1 top .. +1 bottom
+      float gate = sstep(-0.72f, -0.05f, ny);          // clear top, fog lower ~250 deg
+      float e1 = (r - MOON_R) / 15.0f;
+      float rim = expf(-e1 * e1);                       // hug the rim (flanks/outline)
+      float inside = (MOON_R - r) / MOON_R; if (inside < 0) inside = 0;
+      float fill = (ny > 0 ? ny : 0) * (0.25f + 0.75f * inside);   // fill lower interior
+      float d = gate * (rim * 1.2f + fill * 1.05f);
+      if (r > MOON_R) { float e2 = (r - MOON_R) / 13.0f; d *= expf(-e2 * e2); }  // contain spread
+      float n = 0.74f + 0.26f * sinf(dx * 0.055f) * cosf(dy * 0.05f + 0.6f);      // smooth wisp
+      d *= n;
+      float ec = dx / 12.0f;
+      d *= 1.0f - 0.4f * expf(-ec * ec) * (ny > 0 ? ny : 0);        // faint red channel
+      // fade the outer edges of the region to 0 so the fog never ends on a hard line
+      const int m = 12;
+      float fade = 1.0f;
+      if (sx < m)            fade *= sx / (float)m;
+      if (sx > FOG_W - 1 - m) fade *= (FOG_W - 1 - sx) / (float)m;
+      if (sy < m)            fade *= sy / (float)m;
+      if (sy > FOG_H - 1 - m) fade *= (FOG_H - 1 - sy) / (float)m;
+      if (fade < 0) fade = 0;
+      d *= fade;
+      float a = d * 1.7f;
+      if (a < 0) a = 0; else if (a > 0.98f) a = 0.98f;
+      fogA[sy * FOG_W + sx] = (uint8_t)(a * 255.0f);
+    }
   }
-  wispsReady = true;
+  fogFieldReady = true;
 }
 
 void enterAlarm(const String& title, const String& body, uint16_t color) {
@@ -696,8 +728,8 @@ void enterAlarm(const String& title, const String& body, uint16_t color) {
   bothDownSince = 0;
   fogDirty     = true;             // render the static fog once
 
-  if (!moonBufReady) computeMoonBuf();
-  if (!wispsReady)   initWisps();
+  if (!moonBufReady)   computeMoonBuf();
+  if (!fogFieldReady)  computeFogField();
 
   if (!wasActive) {
     scrollActive = false;
@@ -732,29 +764,6 @@ void dismissAlarm() {
   Serial.println("ALARM DISMISSED");
 }
 
-// one fog blob, alpha-blended over whatever is already in the sprite. Solid
-// core with a short rim (dense, not blurry).
-void drawWisp(int cx, int cy, int rad, float alpha) {
-  uint16_t fogc = tft.color565(178, 182, 196);       // dense pale mist
-  float r2 = (float)(rad * rad);
-  for (int wy = -rad; wy <= rad; wy++) {
-    int y = cy + wy;
-    if (y < 0 || y >= FOG_H) continue;
-    for (int wx = -rad; wx <= rad; wx++) {
-      int x = cx + wx;
-      if (x < 0 || x >= FOG_W) continue;
-      float dd = (float)(wx * wx + wy * wy) / r2;
-      if (dd > 1.0f) continue;
-      float prof = (dd < 0.6f) ? 1.0f : (1.0f - (dd - 0.6f) / 0.4f);  // flat core, short rim
-      float a = alpha * prof;
-      if (a <= 0.03f) continue;
-      if (a > 1.0f) a = 1.0f;
-      uint16_t under = fogSpr.readPixel(x, y);
-      fogSpr.drawPixel(x, y, lerpC(under, fogc, a));
-    }
-  }
-}
-
 // rebuild the moon + halo region into the sprite, lay the static fog over it,
 // then push once (so nothing flickers). Holding both buttons thins the fog out.
 void renderAlarmFrame() {
@@ -778,15 +787,20 @@ void renderAlarmFrame() {
   fogSpr.drawCircle(mcx, mcy, MOON_R, C_CRIMSON_DK);
   fogSpr.drawCircle(mcx, mcy, MOON_R - 1, C_CRIMSON_DK);
 
-  // 4) the static fog: dense wisps banked around the moon, some across its face
+  // 4) the static fog bank, blended from the precomputed density field
   float hold = (bothDownSince != 0) ? (float)(ms - bothDownSince) / (float)ALARM_DISMISS_MS : 0.0f;
   if (hold > 1.0f) hold = 1.0f;
   float opacity = 1.0f - hold;                 // holding both keys thins the fog away
-  for (int i = 0; i < NFOG; i++) {
-    Wisp& w = wisps[i];
-    int cx = mcx + (int)(cosf(w.ang) * w.rf * MOON_R);
-    int cy = mcy + (int)(sinf(w.ang) * w.rf * MOON_R * 0.82f);   // slightly flattened bank
-    drawWisp(cx, cy, w.size, opacity * w.op);
+  const uint16_t fogc = tft.color565(104, 108, 122);   // dark cool mist
+  for (int sy = 0; sy < FOG_H; sy++) {
+    for (int sx = 0; sx < FOG_W; sx++) {
+      uint8_t av = fogA[sy * FOG_W + sx];
+      if (av == 0) continue;
+      float a = av * (1.0f / 255.0f) * opacity;
+      if (a <= 0.03f) continue;
+      uint16_t under = fogSpr.readPixel(sx, sy);
+      fogSpr.drawPixel(sx, sy, lerpC(under, fogc, a));
+    }
   }
 
   // 5) the clock, drawn on top so the time stays readable through the fog

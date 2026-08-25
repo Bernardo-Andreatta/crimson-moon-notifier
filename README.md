@@ -118,11 +118,11 @@ them from the notification center and lights the board.
 
 ## Reminders — danger premonitions
 
-Set a reminder on the PC; when its time comes, a dense static ring of pale fog encircles the
-moon on the Home screen. The clock keeps ticking underneath and nothing else is interrupted —
-the fog just **lingers until you hold both buttons (~1.5 s)**, which thins it away. A premonition
-is only the fog: it leaves no prayer light and is not stored (prayer lights are for WhatsApp
-messages only).
+Set a reminder on the PC; when its time comes, a dense static bank of dark fog gathers around
+the lower half of the moon and rises up its flanks on the Home screen (top left clear). The
+clock keeps ticking underneath and nothing else is interrupted — the fog just **lingers until
+you hold both buttons (~1.5 s)**, which thins it away. A premonition is only the fog: it leaves
+no prayer light and is not stored (prayer lights are for WhatsApp messages only).
 
 The running bridge (`wa_bridge.py --watch`) fires due reminders automatically — no extra
 process. If the board is unplugged when one comes due, it waits and surfaces on reconnect.
