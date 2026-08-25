@@ -7,8 +7,8 @@ as pulsating, per-contact–colored **“prayer lights”** drifting around the 
 with the two side buttons.
 
 It also raises **danger premonitions**: reminders you set on the PC surface at their due time
-by turning the decoration above the moon a warning color and showing the reminder text under
-it — a sign that lingers on the Home screen until you hold *both* buttons to dispel it.
+by showing the reminder text under the moon and making the moon gently bob up and down — a sign
+that lingers on the Home screen until you hold *both* buttons to dispel it.
 
 It works over plain USB serial: a small Python bridge on the PC reads Windows notifications
 and forwards the ones you care about to the board. No Wi-Fi, no cloud, no accounts — reminders
@@ -118,11 +118,10 @@ them from the notification center and lights the board.
 
 ## Reminders — danger premonitions
 
-Set a reminder on the PC; when its time comes, the decoration above the moon turns a warning
-color and the reminder text appears in the bottom band on the Home screen. The clock keeps
-ticking and nothing else is interrupted — it just **lingers until you hold both buttons
-(~1.5 s)** to dismiss it. A reminder leaves no prayer light and is not stored (prayer lights
-are for WhatsApp messages only).
+Set a reminder on the PC; when its time comes, the reminder text appears in the bottom band and
+the moon gently bobs up and down on the Home screen. The clock keeps ticking and nothing else is
+interrupted — it just **lingers until you hold both buttons (~1.5 s)** to dismiss it. A reminder
+leaves no prayer light and is not stored (prayer lights are for WhatsApp messages only).
 
 The running bridge (`wa_bridge.py --watch`) fires due reminders automatically — no extra
 process. If the board is unplugged when one comes due, it waits and surfaces on reconnect.
@@ -186,9 +185,9 @@ auto-scroll.
 One record per line, newline-terminated:
 
 - `~SYNC <epoch_seconds_local>` — set the clock.
-- `~ALARM <colorRRGGBB>\x1f<title>\x1f<message>` — a due reminder (recolors the moon's top
-  decoration and shows `<message>` in the band; color field ignored; newlines encoded as
-  `\x1e`). Cleared only by holding both buttons.
+- `~ALARM <colorRRGGBB>\x1f<title>\x1f<message>` — a due reminder (shows `<message>` in the band
+  and bobs the moon; color field ignored; newlines encoded as `\x1e`). Cleared only by holding
+  both buttons.
 - `<title>\x1f<colorRRGGBB>\x1f<message>` — a notification (message newlines encoded as
   `\x1e`; color may be empty). `<title>|<message>` is also accepted (no color).
 

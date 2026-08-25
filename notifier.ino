@@ -6,9 +6,9 @@
 //  Serial protocol (one record per line, newline-terminated):
 //    ~SYNC <epoch_seconds_local>          -> set the clock
 //    ~ALARM <colorRRGGBB>\x1f<title>\x1f<message>
-//         -> a due reminder: recolor the top flourish and show <message> in the
-//            date band until BOTH buttons are held ~1.5 s (color field ignored;
-//            message newlines encoded as \x1e)
+//         -> a due reminder: show <message> in the date band and bob the moon
+//            until BOTH buttons are held ~1.5 s (color field ignored; message
+//            newlines encoded as \x1e)
 //    <title>\x1f<colorRRGGBB>\x1f<message> -> store a notification
 //         (message newlines encoded as \x1e ; color may be empty)
 //    <title>|<message>                    -> legacy form (no color)
@@ -43,8 +43,7 @@ static const int STARY[NSTARS] = { 40, 70,100,122, 45,  40,  70, 100, 122,  45, 
 // ---------- palette (filled in setup) ----------
 uint16_t C_GOLD, C_GOLD_DK, C_PARCH, C_DIM,
          C_CRIMSON, C_CRIMSON_HI, C_CRIMSON_DK, C_STAR, C_PANEL, C_LIGHT_DEF,
-         C_CRATER, C_CRATER_LIT, C_CRATER_SH,
-         C_REMIND, C_REMIND_DK;      // top-flourish + band color while a reminder is due
+         C_CRATER, C_CRATER_LIT, C_CRATER_SH;
 
 // ---------- Portuguese weekday names (tm_wday: 0=Sun .. 6=Sat) ----------
 // GFXFF serif fonts are ASCII-only, so accents are omitted (Terca, Sabado).
@@ -86,13 +85,24 @@ bool     topPrev = false, botPrev = false, topLongFired = false, botLongFired = 
 uint32_t topDownAt = 0, botDownAt = 0;
 
 // ---------- danger premonition (a due reminder) ----------
-// When a reminder comes due the top flourish turns a warning color and the
-// reminder text shows in the date band. It clears only when BOTH buttons are
-// held for ALARM_DISMISS_MS.
+// When a reminder comes due, its text shows in the date band and the moon gently
+// bobs up and down. It clears only when BOTH buttons are held for ALARM_DISMISS_MS.
 bool     alarmActive = false;               // a reminder is showing on Home
 String   alarmTitle, alarmBody;
 uint32_t bothDownSince = 0;                 // 0 = both buttons not currently down
+uint32_t bobTick = 0;
 static const uint32_t ALARM_DISMISS_MS = 1500;   // hold both this long to dispel
+
+// the bob redraws the moon into a sprite (over a cached moon bitmap) at a small
+// vertical offset each frame, so it animates without flicker.
+static const int BOB_A = 4;                              // bob amplitude (px)
+static const int MOON_D = 2 * MOON_R + 1;                // moon bitmap side (109)
+static const int MSX = MOON_X - MOON_R - 3, MSW = 2 * MOON_R + 6;
+static const int MSY = MOON_Y - MOON_R - BOB_A - 3, MSH = 2 * MOON_R + 2 * BOB_A + 6;
+uint16_t moonBuf[MOON_D * MOON_D];          // cached shaded moon (0 == off-disk)
+bool     moonBufReady = false;
+TFT_eSprite moonSpr = TFT_eSprite(&tft);
+bool     moonSprReady = false;
 
 // ---- notification body panel + slow auto-scroll ----
 static const int BODY_X = 12, BODY_Y = 60, BODY_W = 296, BODY_H = 106;
@@ -238,7 +248,7 @@ void updateBottom(struct tm* t) {
     msg.replace('\n', ' ');
     while (tft.textWidth(msg) > SCR_W - 16 && msg.length() > 1)   // keep it on one line
       msg = msg.substring(0, msg.length() - 2) + ".";
-    tft.setTextColor(C_REMIND);
+    tft.setTextColor(C_GOLD);
     tft.drawString(msg, SCR_W / 2, 157);
     return;
   }
@@ -252,12 +262,10 @@ void updateBottom(struct tm* t) {
 }
 void drawTopFlourish() {
   int cx = SCR_W / 2, y = 13;
-  uint16_t cLine = alarmActive ? C_REMIND_DK : C_GOLD_DK;   // warning color while due
-  uint16_t cGem  = alarmActive ? C_REMIND    : C_GOLD;
-  tft.drawFastHLine(cx - 58, y, 46, cLine);
-  tft.drawFastHLine(cx + 12, y, 46, cLine);
-  tft.fillTriangle(cx - 6, y, cx, y - 5, cx + 6, y, cGem);
-  tft.fillTriangle(cx - 6, y, cx, y + 5, cx + 6, y, cGem);
+  tft.drawFastHLine(cx - 58, y, 46, C_GOLD_DK);
+  tft.drawFastHLine(cx + 12, y, 46, C_GOLD_DK);
+  tft.fillTriangle(cx - 6, y, cx, y - 5, cx + 6, y, C_GOLD);
+  tft.fillTriangle(cx - 6, y, cx, y + 5, cx + 6, y, C_GOLD);
 }
 
 // ---------- prayer lights (one per notification) ----------
@@ -628,29 +636,108 @@ void handlePreview(String rest) {
 }
 
 // ---------- danger premonition (a due reminder) ----------
-// The reminder shows on the Home screen: the top flourish turns a warning color
-// and the reminder text sits in the date band. Both are drawn by drawScene() /
-// drawTopFlourish() / updateBottom(), which check alarmActive.
+// Cache the shaded crimson moon once so the bob can blit it cheaply each frame
+// (same lighting model as drawMoon; 0 marks off-disk pixels).
+void computeMoonBuf() {
+  const float Lx = -0.5f, Ly = -0.5f, Lz = 0.70711f;
+  const uint16_t cShadow = tft.color565( 58,  7, 13);
+  const uint16_t cBase   = tft.color565(150, 24, 34);
+  const uint16_t cHi     = tft.color565(242, 92, 86);
+  const float invR = 1.0f / (float)MOON_R;
+  for (int y = -MOON_R; y <= MOON_R; y++) {
+    for (int x = -MOON_R; x <= MOON_R; x++) {
+      int idx = (y + MOON_R) * MOON_D + (x + MOON_R);
+      float nx = x * invR, ny = y * invR, r2 = nx * nx + ny * ny;
+      if (r2 > 1.0f) { moonBuf[idx] = 0; continue; }
+      float Nx = nx, Ny = ny, Nz = sqrtf(1.0f - r2), albedo = 1.0f;
+      for (int i = 0; i < N_CRATERS; i++) {
+        float cdx = x - CRATERS[i].dx, cdy = y - CRATERS[i].dy, cr = (float)CRATERS[i].r;
+        float cd2 = cdx * cdx + cdy * cdy;
+        if (cd2 >= cr * cr) continue;
+        float cd = sqrtf(cd2), u = cd / cr;
+        float rxp = (cd > 0.001f) ? cdx / cd : 0.0f, ryp = (cd > 0.001f) ? cdy / cd : 0.0f;
+        float prof = (u < 0.35f) ? 0.0f : sinf(3.14159f * (u - 0.35f) / 0.65f);
+        if (prof < 0) prof = 0;
+        Nx -= rxp * prof * 0.85f; Ny -= ryp * prof * 0.85f;
+        if (u < 0.45f) albedo *= 0.82f;
+        break;
+      }
+      float len = sqrtf(Nx * Nx + Ny * Ny + Nz * Nz);
+      float d = (Nx * Lx + Ny * Ly + Nz * Lz) / len;
+      if (d < 0) d = 0;
+      float s = d * d; s *= s; s *= d;
+      float I = (0.15f + 0.72f * d + 0.55f * s) * albedo;
+      if (I > 1.0f) I = 1.0f;
+      uint16_t col = (I < 0.5f) ? lerpC(cShadow, cBase, I * 2.0f)
+                                : lerpC(cBase, cHi, (I - 0.5f) * 2.0f);
+      if (col == 0) col = 1;                        // keep 0 reserved for "off-disk"
+      moonBuf[idx] = col;
+    }
+  }
+  moonBufReady = true;
+}
+
+// Redraw the moon region into moonSpr with the moon shifted by a small vertical
+// bob, then push once (no flicker). The scene under it (bg, stars) is rebuilt so
+// the vacated area is clean; the clock rides along on the moon.
+void renderBob() {
+  uint32_t ms = millis();
+  int oy = (int)lroundf(BOB_A * sinf(ms * 0.0022f));       // gentle up/down bob
+  int mcx = MOON_X - MSX;                                  // moon center in-sprite
+  int mcy = (MOON_Y + oy) - MSY;
+
+  for (int ry = 0; ry < MSH; ry++) moonSpr.drawFastHLine(0, ry, MSW, bgAt(MSY + ry));
+  for (int k = 0; k < NSTARS; k++) {
+    int sx = STARX[k] - MSX, sy = STARY[k] - MSY;
+    if (sx >= 0 && sx < MSW && sy >= 0 && sy < MSH)
+      moonSpr.fillCircle(sx, sy, (k % 5 == 0) ? 2 : 1, C_STAR);
+  }
+  for (int dy = -MOON_R; dy <= MOON_R; dy++)
+    for (int dx = -MOON_R; dx <= MOON_R; dx++) {
+      uint16_t c = moonBuf[(dy + MOON_R) * MOON_D + (dx + MOON_R)];
+      if (c) moonSpr.drawPixel(mcx + dx, mcy + dy, c);
+    }
+  moonSpr.drawCircle(mcx, mcy, MOON_R, C_CRIMSON_DK);
+  moonSpr.drawCircle(mcx, mcy, MOON_R - 1, C_CRIMSON_DK);
+
+  String hhmm;
+  if (timeSynced) { time_t now = time(nullptr); struct tm t; gmtime_r(&now, &t);
+                    char b[8]; strftime(b, sizeof(b), "%H:%M", &t); hhmm = String(b); }
+  else            hhmm = "--:--";
+  moonSpr.setFreeFont(&FreeSerifBold24pt7b);
+  if (moonSpr.textWidth(hhmm) > 2 * MOON_R - 12) moonSpr.setFreeFont(&FreeSerifBold18pt7b);
+  moonSpr.setTextDatum(MC_DATUM);
+  moonSpr.setTextColor(C_CRIMSON_DK); moonSpr.drawString(hhmm, mcx + 2, mcy + 3);
+  moonSpr.setTextColor(C_GOLD);       moonSpr.drawString(hhmm, mcx, mcy);
+
+  moonSpr.pushSprite(MSX, MSY);
+}
+
+// The reminder shows on the Home screen: text in the date band, moon bobbing.
 void enterAlarm(const String& title, const String& body) {
   alarmActive   = true;
   alarmTitle    = title;
   alarmBody     = body;
   bothDownSince = 0;
-  if (page != PAGE_HOME) { page = PAGE_HOME; }
+  bobTick       = 0;
+  page = PAGE_HOME;
   scrollActive = false;
-  drawScene();                       // redraw Home with the warning flourish + reminder band
+  if (!moonBufReady) computeMoonBuf();
+  if (!moonSprReady) { moonSpr.setColorDepth(16); moonSpr.createSprite(MSW, MSH); moonSprReady = true; }
+  drawScene();                       // draw Home + reminder band; the bob animates the moon
 }
 
 void dismissAlarm() {
   // A reminder is only shown while due -- it leaves no prayer light and is not
   // stored (prayer lights are for WhatsApp messages only).
   alarmActive = false;
+  if (moonSprReady) { moonSpr.deleteSprite(); moonSprReady = false; }
   // swallow the release of the two held buttons so it can't trigger a normal action
   topPrev = (digitalRead(BTN_TOP_PIN) == LOW);
   botPrev = (digitalRead(BTN_BOTTOM_PIN) == LOW);
   topLongFired = botLongFired = true;
   page = PAGE_HOME;
-  drawScene();                       // back to gold flourish + date
+  drawScene();                       // back to the still moon + date
   Serial.println("ALARM DISMISSED");
 }
 
@@ -766,8 +853,6 @@ void setup() {
   C_CRATER     = tft.color565( 96,  14,  22);   // recessed crater shadow
   C_CRATER_LIT = tft.color565(190,  66,  60);   // crater lit rim
   C_CRATER_SH  = tft.color565( 58,   8,  12);   // crater drop shadow
-  C_REMIND     = tft.color565(120, 210, 255);   // pale spirit-blue: a reminder is due
-  C_REMIND_DK  = tft.color565( 40, 110, 150);
 
   bodySpr.setColorDepth(16);
   bodySpr.createSprite(BODY_W, BODY_H);
@@ -810,7 +895,10 @@ void loop() {
   // clock ticks on Home
   if (page == PAGE_HOME) {
     uint32_t nowMs = millis();
-    if (nowMs - lastTickMs >= 500) {
+    if (alarmActive) {
+      // a due reminder: bob the moon (which also keeps the clock live)
+      if (nowMs - bobTick >= 40) { bobTick = nowMs; renderBob(); }
+    } else if (nowMs - lastTickMs >= 500) {
       lastTickMs = nowMs;
       time_t now = time(nullptr); struct tm t; gmtime_r(&now, &t);
       static int lastMin = -1;
