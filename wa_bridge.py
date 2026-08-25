@@ -300,7 +300,7 @@ async def cmd_watch(port, baud, contacts, poll):
                 R.save(rem)
             for d in due:
                 forward(R.encode_alarm(d.get("title", "Reminder"),
-                                       d.get("text", ""), d.get("color")))
+                                       d.get("text", ""), R.when_hhmm(d)))
 
         try:
             toasts = await listener.get_notifications_async(NotificationKinds.TOAST)

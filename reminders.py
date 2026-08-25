@@ -209,11 +209,20 @@ def remove(reminder_id):
 
 
 # ---------- serial encoding ----------
-def encode_alarm(title, text, color=DEFAULT_COLOR):
-    """Build a '~ALARM ' record: '~ALARM <color>\\x1f<title>\\x1f<body>'."""
+def encode_alarm(title, text, when=""):
+    """Build a '~ALARM ' record: '~ALARM <HH:MM>\\x1f<title>\\x1f<body>'.
+
+    `when` is the reminder's scheduled time (shown in the band); pass "" to omit.
+    """
     title = (title or "Reminder").replace(FSEP, " ").replace(NLENC, " ")
     title = title.replace("\r", " ").replace("\n", " ").strip() or "Reminder"
     body = (text or "").replace(FSEP, " ")
     body = body.replace("\r\n", NLENC).replace("\r", NLENC).replace("\n", NLENC)
-    color = (color or DEFAULT_COLOR).replace("#", "").strip()
-    return f"~ALARM {color}{FSEP}{title}{FSEP}{body}"
+    when = (when or "").replace(FSEP, " ").replace("\n", " ").strip()
+    return f"~ALARM {when}{FSEP}{title}{FSEP}{body}"
+
+
+def when_hhmm(reminder):
+    """Extract 'HH:MM' from a reminder's ISO `when` field (or '')."""
+    w = reminder.get("when", "")
+    return w[11:16] if len(w) >= 16 else ""

@@ -113,7 +113,7 @@ def cmd_rm(args):
 
 
 def cmd_test(args):
-    line = R.encode_alarm(args.title, args.text)
+    line = R.encode_alarm(args.title, args.text, datetime.now().strftime("%H:%M"))
     send_now(line, args.port, args.baud)
 
 

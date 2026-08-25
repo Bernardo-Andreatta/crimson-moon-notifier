@@ -5,10 +5,10 @@
 //
 //  Serial protocol (one record per line, newline-terminated):
 //    ~SYNC <epoch_seconds_local>          -> set the clock
-//    ~ALARM <colorRRGGBB>\x1f<title>\x1f<message>
-//         -> a due reminder: show <message> in the date band and bob the moon
-//            until BOTH buttons are held ~1.5 s (color field ignored; message
-//            newlines encoded as \x1e)
+//    ~ALARM <HH:MM>\x1f<title>\x1f<message>
+//         -> a due reminder: show "<HH:MM>  <message>" in the date band and bob
+//            the moon until BOTH buttons are held ~1.5 s (HH:MM = scheduled time;
+//            message newlines encoded as \x1e)
 //    <title>\x1f<colorRRGGBB>\x1f<message> -> store a notification
 //         (message newlines encoded as \x1e ; color may be empty)
 //    <title>|<message>                    -> legacy form (no color)
@@ -88,7 +88,7 @@ uint32_t topDownAt = 0, botDownAt = 0;
 // When a reminder comes due, its text shows in the date band and the moon gently
 // bobs up and down. It clears only when BOTH buttons are held for ALARM_DISMISS_MS.
 bool     alarmActive = false;               // a reminder is showing on Home
-String   alarmTitle, alarmBody;
+String   alarmTitle, alarmBody, alarmWhen;  // alarmWhen = scheduled time "HH:MM"
 uint32_t bothDownSince = 0;                 // 0 = both buttons not currently down
 uint32_t bobTick = 0;
 static const uint32_t ALARM_DISMISS_MS = 1500;   // hold both this long to dispel
@@ -246,6 +246,7 @@ void updateBottom(struct tm* t) {
   if (alarmActive) {                                  // show the reminder instead of the date
     String msg = alarmBody.length() ? alarmBody : alarmTitle;
     msg.replace('\n', ' ');
+    if (alarmWhen.length()) msg = alarmWhen + "  " + msg;         // prefix the scheduled time
     while (tft.textWidth(msg) > SCR_W - 16 && msg.length() > 1)   // keep it on one line
       msg = msg.substring(0, msg.length() - 2) + ".";
     tft.setTextColor(C_GOLD);
@@ -684,7 +685,8 @@ void renderBob() {
   uint32_t ms = millis();
   int oy = (int)lroundf(BOB_A * sinf(ms * 0.0022f));       // gentle up/down bob
   int mcx = MOON_X - MSX;                                  // moon center in-sprite
-  int mcy = (MOON_Y + oy) - MSY;
+  int mcy = (MOON_Y + oy) - MSY;                           // bobbed moon center
+  int ccy = MOON_Y - MSY;                                  // clock stays at rest center
 
   for (int ry = 0; ry < MSH; ry++) moonSpr.drawFastHLine(0, ry, MSW, bgAt(MSY + ry));
   for (int k = 0; k < NSTARS; k++) {
@@ -707,17 +709,18 @@ void renderBob() {
   moonSpr.setFreeFont(&FreeSerifBold24pt7b);
   if (moonSpr.textWidth(hhmm) > 2 * MOON_R - 12) moonSpr.setFreeFont(&FreeSerifBold18pt7b);
   moonSpr.setTextDatum(MC_DATUM);
-  moonSpr.setTextColor(C_CRIMSON_DK); moonSpr.drawString(hhmm, mcx + 2, mcy + 3);
-  moonSpr.setTextColor(C_GOLD);       moonSpr.drawString(hhmm, mcx, mcy);
+  moonSpr.setTextColor(C_CRIMSON_DK); moonSpr.drawString(hhmm, mcx + 2, ccy + 3);
+  moonSpr.setTextColor(C_GOLD);       moonSpr.drawString(hhmm, mcx, ccy);   // fixed: clock doesn't bob
 
   moonSpr.pushSprite(MSX, MSY);
 }
 
 // The reminder shows on the Home screen: text in the date band, moon bobbing.
-void enterAlarm(const String& title, const String& body) {
+void enterAlarm(const String& title, const String& body, const String& when) {
   alarmActive   = true;
   alarmTitle    = title;
   alarmBody     = body;
+  alarmWhen     = when;
   bothDownSince = 0;
   bobTick       = 0;
   page = PAGE_HOME;
@@ -753,23 +756,23 @@ void handleAlarmButtons() {
   }
 }
 
-// parse "~ALARM " payload: "<color>\x1f<title>\x1f<body>"
+// parse "~ALARM " payload: "<when HH:MM>\x1f<title>\x1f<body>"
 void handleAlarm(String rest) {
-  String color, title, body;
+  String when, title, body;
   int s1 = rest.indexOf(FSEP);
   if (s1 >= 0) {
-    color = rest.substring(0, s1);
+    when = rest.substring(0, s1);
     int s2 = rest.indexOf(FSEP, s1 + 1);
     if (s2 >= 0) { title = rest.substring(s1 + 1, s2); body = rest.substring(s2 + 1); }
     else         { title = rest.substring(s1 + 1); }
   } else {
     body = rest;
   }
+  when.trim();
   title.trim();
   if (title.length() == 0) title = "Reminder";
   body.replace(NLENC, '\n');
-  (void)color;                                          // color field is unused now
-  enterAlarm(title, body);
+  enterAlarm(title, body, when);
   Serial.print("ALARM: "); Serial.println(title);
 }
 
