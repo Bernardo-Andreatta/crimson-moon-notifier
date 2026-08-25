@@ -7,8 +7,8 @@ as pulsating, per-contact–colored **“prayer lights”** drifting around the 
 with the two side buttons.
 
 It also raises **danger premonitions**: reminders you set on the PC surface at their due time
-as pale fog that gathers and slowly circles the moon (some of it drifting across the face) —
-an omen that lingers on the Home screen until you hold *both* buttons to dispel it.
+by turning the decoration above the moon a warning color and showing the reminder text under
+it — a sign that lingers on the Home screen until you hold *both* buttons to dispel it.
 
 It works over plain USB serial: a small Python bridge on the PC reads Windows notifications
 and forwards the ones you care about to the board. No Wi-Fi, no cloud, no accounts — reminders
@@ -32,7 +32,7 @@ Windows Action Center ──► wa_bridge.py (PC) ──USB serial──► noti
 - **`notify.py`** — a manual sender for testing (send any title/message/color to the board).
 - **`reminders.py` / `remind.py` / `reminders_ui.py`** — the reminder store (module), a CLI,
   and a Tkinter GUI. They write `reminders.json`; the bridge fires whatever is due as a
-  danger-premonition fog.
+  due reminder.
 - **`build_app.py`** (+ `moon.ico`) — packages `reminders_ui.py` into a standalone
   `dist/Crimson Moon Reminders.exe` with PyInstaller.
 
@@ -118,11 +118,11 @@ them from the notification center and lights the board.
 
 ## Reminders — danger premonitions
 
-Set a reminder on the PC; when its time comes, a dense static bank of dark fog gathers around
-the lower half of the moon and rises up its flanks on the Home screen (top left clear). The
-clock keeps ticking underneath and nothing else is interrupted — the fog just **lingers until
-you hold both buttons (~1.5 s)**, which thins it away. A premonition is only the fog: it leaves
-no prayer light and is not stored (prayer lights are for WhatsApp messages only).
+Set a reminder on the PC; when its time comes, the decoration above the moon turns a warning
+color and the reminder text appears in the bottom band on the Home screen. The clock keeps
+ticking and nothing else is interrupted — it just **lingers until you hold both buttons
+(~1.5 s)** to dismiss it. A reminder leaves no prayer light and is not stored (prayer lights
+are for WhatsApp messages only).
 
 The running bridge (`wa_bridge.py --watch`) fires due reminders automatically — no extra
 process. If the board is unplugged when one comes due, it waits and surfaces on reconnect.
@@ -150,7 +150,7 @@ python remind.py add "Ritual at dusk"  --at "18:00"
 python remind.py add "Stand-up"         --at "09:30" --repeat weekdays --title "Work"
 python remind.py list
 python remind.py rm 3
-python remind.py test "The fog thickens tonight"   # preview a premonition now (not stored)
+python remind.py test "The fog thickens tonight"   # show a reminder on the board now (not stored)
 ```
 
 - `--in` — a duration: `30m`, `2h`, `1h30m`, `1d`, or a bare number (minutes).
@@ -172,7 +172,7 @@ it with the `CRIMSON_NOTIFIER_HOME` environment variable.
 | short tap **BOOT** | step through stored notifications |
 | long-press either (~0.65 s) | clear the notification you're viewing |
 | hold **both** (~0.9 s) | clear **all** notifications (from any screen) |
-| hold **both** (~1.5 s) during a premonition | dispel the fog around the moon |
+| hold **both** (~1.5 s) during a reminder | dismiss the reminder |
 
 Notifications are grouped by sender when browsing, so a message that arrives mid-spree from
 someone else doesn't split a thread. Each stored notification owns one prayer light in its
@@ -186,8 +186,9 @@ auto-scroll.
 One record per line, newline-terminated:
 
 - `~SYNC <epoch_seconds_local>` — set the clock.
-- `~ALARM <colorRRGGBB>\x1f<title>\x1f<message>` — raise a danger premonition (fog circles the
-  moon; message newlines encoded as `\x1e`). Cleared only by holding both buttons.
+- `~ALARM <colorRRGGBB>\x1f<title>\x1f<message>` — a due reminder (recolors the moon's top
+  decoration and shows `<message>` in the band; color field ignored; newlines encoded as
+  `\x1e`). Cleared only by holding both buttons.
 - `<title>\x1f<colorRRGGBB>\x1f<message>` — a notification (message newlines encoded as
   `\x1e`; color may be empty). `<title>|<message>` is also accepted (no color).
 

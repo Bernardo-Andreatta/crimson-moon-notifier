@@ -6,8 +6,9 @@
 //  Serial protocol (one record per line, newline-terminated):
 //    ~SYNC <epoch_seconds_local>          -> set the clock
 //    ~ALARM <colorRRGGBB>\x1f<title>\x1f<message>
-//         -> raise a full-screen "danger premonition" (clears only when BOTH
-//            buttons are held ~1.5 s); message newlines encoded as \x1e
+//         -> a due reminder: recolor the top flourish and show <message> in the
+//            date band until BOTH buttons are held ~1.5 s (color field ignored;
+//            message newlines encoded as \x1e)
 //    <title>\x1f<colorRRGGBB>\x1f<message> -> store a notification
 //         (message newlines encoded as \x1e ; color may be empty)
 //    <title>|<message>                    -> legacy form (no color)
@@ -42,7 +43,8 @@ static const int STARY[NSTARS] = { 40, 70,100,122, 45,  40,  70, 100, 122,  45, 
 // ---------- palette (filled in setup) ----------
 uint16_t C_GOLD, C_GOLD_DK, C_PARCH, C_DIM,
          C_CRIMSON, C_CRIMSON_HI, C_CRIMSON_DK, C_STAR, C_PANEL, C_LIGHT_DEF,
-         C_CRATER, C_CRATER_LIT, C_CRATER_SH;
+         C_CRATER, C_CRATER_LIT, C_CRATER_SH,
+         C_REMIND, C_REMIND_DK;      // top-flourish + band color while a reminder is due
 
 // ---------- Portuguese weekday names (tm_wday: 0=Sun .. 6=Sat) ----------
 // GFXFF serif fonts are ASCII-only, so accents are omitted (Terca, Sabado).
@@ -83,30 +85,14 @@ enum BtnEvent { BTN_NONE, BTN_SHORT, BTN_LONG };
 bool     topPrev = false, botPrev = false, topLongFired = false, botLongFired = false;
 uint32_t topDownAt = 0, botDownAt = 0;
 
-// ---------- danger premonition (fog around the moon) ----------
-// A reminder that has come due: dense, static fog banks around the moon (some of
-// it across the face) on the Home screen. It clears only when BOTH buttons are
-// held for ALARM_DISMISS_MS -- holding thins the fog away.
-bool     alarmActive = false;               // a premonition is on the Home screen
+// ---------- danger premonition (a due reminder) ----------
+// When a reminder comes due the top flourish turns a warning color and the
+// reminder text shows in the date band. It clears only when BOTH buttons are
+// held for ALARM_DISMISS_MS.
+bool     alarmActive = false;               // a reminder is showing on Home
 String   alarmTitle, alarmBody;
-uint16_t alarmColor = 0;
-uint32_t alarmBornAt = 0, alarmFrameAt = 0;
 uint32_t bothDownSince = 0;                 // 0 = both buttons not currently down
-bool     fogDirty = false;                  // needs a (re)render (static otherwise)
 static const uint32_t ALARM_DISMISS_MS = 1500;   // hold both this long to dispel
-
-// fog is drawn into one off-screen sprite over a cached moon bitmap, then pushed
-// once (no flicker). Its bottom edge stops above the date band (FOG_Y+FOG_H<146).
-static const int FOG_X = 72, FOG_Y = 22, FOG_W = 176, FOG_H = 122;
-static const int MOON_D = 2 * MOON_R + 1;                 // moon bitmap side (109)
-uint16_t moonBuf[MOON_D * MOON_D];          // cached shaded moon (0 == transparent)
-bool     moonBufReady = false;
-TFT_eSprite fogSpr = TFT_eSprite(&tft);
-bool     fogSprReady = false;
-// the fog is a smooth static density field (0..255 per pixel) computed once, so
-// it reads as a continuous bank -- no visible blobs.
-uint8_t  fogA[FOG_W * FOG_H];
-bool     fogFieldReady = false;
 
 // ---- notification body panel + slow auto-scroll ----
 static const int BODY_X = 12, BODY_Y = 60, BODY_W = 296, BODY_H = 106;
@@ -245,22 +231,33 @@ void updateTime(bool force, struct tm* t) {
 void updateBottom(struct tm* t) {
   paintBg(0, 146, SCR_W, SCR_H - 146);
   drawBottomSparks();
+  tft.setFreeFont(&FreeSerif9pt7b);
+  tft.setTextDatum(MC_DATUM);
+  if (alarmActive) {                                  // show the reminder instead of the date
+    String msg = alarmBody.length() ? alarmBody : alarmTitle;
+    msg.replace('\n', ' ');
+    while (tft.textWidth(msg) > SCR_W - 16 && msg.length() > 1)   // keep it on one line
+      msg = msg.substring(0, msg.length() - 2) + ".";
+    tft.setTextColor(C_REMIND);
+    tft.drawString(msg, SCR_W / 2, 157);
+    return;
+  }
   char line[48];
   if (timeSynced)
     snprintf(line, sizeof(line), "%s   %02d/%02d/%04d",
              WD_PT[t->tm_wday], t->tm_mday, t->tm_mon + 1, t->tm_year + 1900);
   else { strncpy(line, "a hora esta velada na neblina", sizeof(line)); line[sizeof(line) - 1] = 0; }
-  tft.setFreeFont(&FreeSerif9pt7b);
-  tft.setTextDatum(MC_DATUM);
   tft.setTextColor(C_DIM);
   tft.drawString(line, SCR_W / 2, 157);
 }
 void drawTopFlourish() {
   int cx = SCR_W / 2, y = 13;
-  tft.drawFastHLine(cx - 58, y, 46, C_GOLD_DK);
-  tft.drawFastHLine(cx + 12, y, 46, C_GOLD_DK);
-  tft.fillTriangle(cx - 6, y, cx, y - 5, cx + 6, y, C_GOLD);
-  tft.fillTriangle(cx - 6, y, cx, y + 5, cx + 6, y, C_GOLD);
+  uint16_t cLine = alarmActive ? C_REMIND_DK : C_GOLD_DK;   // warning color while due
+  uint16_t cGem  = alarmActive ? C_REMIND    : C_GOLD;
+  tft.drawFastHLine(cx - 58, y, 46, cLine);
+  tft.drawFastHLine(cx + 12, y, 46, cLine);
+  tft.fillTriangle(cx - 6, y, cx, y - 5, cx + 6, y, cGem);
+  tft.fillTriangle(cx - 6, y, cx, y + 5, cx + 6, y, cGem);
 }
 
 // ---------- prayer lights (one per notification) ----------
@@ -630,191 +627,31 @@ void handlePreview(String rest) {
   Serial.print("PREVIEW "); Serial.println(pvN);
 }
 
-// ---------- danger premonition (fog around the moon) ----------
-// Cache the shaded crimson moon once so the fog frame can rebuild the scene
-// under it cheaply (same lighting model as drawMoon; 0 marks off-disk pixels).
-void computeMoonBuf() {
-  const float Lx = -0.5f, Ly = -0.5f, Lz = 0.70711f;
-  const uint16_t cShadow = tft.color565( 58,  7, 13);
-  const uint16_t cBase   = tft.color565(150, 24, 34);
-  const uint16_t cHi     = tft.color565(242, 92, 86);
-  const float invR = 1.0f / (float)MOON_R;
-  for (int y = -MOON_R; y <= MOON_R; y++) {
-    for (int x = -MOON_R; x <= MOON_R; x++) {
-      int idx = (y + MOON_R) * MOON_D + (x + MOON_R);
-      float nx = x * invR, ny = y * invR, r2 = nx * nx + ny * ny;
-      if (r2 > 1.0f) { moonBuf[idx] = 0; continue; }
-      float Nx = nx, Ny = ny, Nz = sqrtf(1.0f - r2), albedo = 1.0f;
-      for (int i = 0; i < N_CRATERS; i++) {
-        float cdx = x - CRATERS[i].dx, cdy = y - CRATERS[i].dy, cr = (float)CRATERS[i].r;
-        float cd2 = cdx * cdx + cdy * cdy;
-        if (cd2 >= cr * cr) continue;
-        float cd = sqrtf(cd2), u = cd / cr;
-        float rxp = (cd > 0.001f) ? cdx / cd : 0.0f, ryp = (cd > 0.001f) ? cdy / cd : 0.0f;
-        float prof = (u < 0.35f) ? 0.0f : sinf(3.14159f * (u - 0.35f) / 0.65f);
-        if (prof < 0) prof = 0;
-        Nx -= rxp * prof * 0.85f; Ny -= ryp * prof * 0.85f;
-        if (u < 0.45f) albedo *= 0.82f;
-        break;
-      }
-      float len = sqrtf(Nx * Nx + Ny * Ny + Nz * Nz);
-      float d = (Nx * Lx + Ny * Ly + Nz * Lz) / len;
-      if (d < 0) d = 0;
-      float s = d * d; s *= s; s *= d;
-      float I = (0.15f + 0.72f * d + 0.55f * s) * albedo;
-      if (I > 1.0f) I = 1.0f;
-      uint16_t col = (I < 0.5f) ? lerpC(cShadow, cBase, I * 2.0f)
-                                : lerpC(cBase, cHi, (I - 0.5f) * 2.0f);
-      if (col == 0) col = 1;                        // keep 0 reserved for "off-disk"
-      moonBuf[idx] = col;
-    }
-  }
-  moonBufReady = true;
-}
-
-static inline float sstep(float a, float b, float x) {
-  if (x < a) return 0.0f;
-  if (x > b) return 1.0f;
-  float t = (x - a) / (b - a);
-  return t * t * (3.0f - 2.0f * t);
-}
-
-// Precompute the fog density: a smooth bank hugging the LOWER rim of the moon
-// and rising up both flanks, with the top left clear and a faint channel down
-// the bottom-centre. Computed once (static), in fog-sprite pixel coordinates.
-void computeFogField() {
-  for (int sy = 0; sy < FOG_H; sy++) {
-    for (int sx = 0; sx < FOG_W; sx++) {
-      float dx = (float)((sx + FOG_X) - MOON_X);
-      float dy = (float)((sy + FOG_Y) - MOON_Y);
-      float r  = sqrtf(dx * dx + dy * dy);
-      float ny = dy / (r > 1.0f ? r : 1.0f);          // -1 top .. +1 bottom
-      float gate = sstep(-0.72f, -0.05f, ny);          // clear top, fog lower ~250 deg
-      float e1 = (r - MOON_R) / 15.0f;
-      float rim = expf(-e1 * e1);                       // hug the rim (flanks/outline)
-      float inside = (MOON_R - r) / MOON_R; if (inside < 0) inside = 0;
-      float fill = (ny > 0 ? ny : 0) * (0.25f + 0.75f * inside);   // fill lower interior
-      float d = gate * (rim * 1.2f + fill * 1.05f);
-      if (r > MOON_R) { float e2 = (r - MOON_R) / 13.0f; d *= expf(-e2 * e2); }  // contain spread
-      float n = 0.74f + 0.26f * sinf(dx * 0.055f) * cosf(dy * 0.05f + 0.6f);      // smooth wisp
-      d *= n;
-      float ec = dx / 12.0f;
-      d *= 1.0f - 0.4f * expf(-ec * ec) * (ny > 0 ? ny : 0);        // faint red channel
-      // fade the outer edges of the region to 0 so the fog never ends on a hard line
-      const int m = 12;
-      float fade = 1.0f;
-      if (sx < m)            fade *= sx / (float)m;
-      if (sx > FOG_W - 1 - m) fade *= (FOG_W - 1 - sx) / (float)m;
-      if (sy < m)            fade *= sy / (float)m;
-      if (sy > FOG_H - 1 - m) fade *= (FOG_H - 1 - sy) / (float)m;
-      if (fade < 0) fade = 0;
-      d *= fade;
-      float a = d * 1.7f;
-      if (a < 0) a = 0; else if (a > 0.98f) a = 0.98f;
-      fogA[sy * FOG_W + sx] = (uint8_t)(a * 255.0f);
-    }
-  }
-  fogFieldReady = true;
-}
-
-void enterAlarm(const String& title, const String& body, uint16_t color) {
-  bool wasActive = alarmActive;
-  alarmActive  = true;
-  alarmTitle   = title;
-  alarmBody    = body;
-  alarmColor   = color;
-  alarmBornAt  = millis();
-  alarmFrameAt = 0;                 // force an immediate first frame
+// ---------- danger premonition (a due reminder) ----------
+// The reminder shows on the Home screen: the top flourish turns a warning color
+// and the reminder text sits in the date band. Both are drawn by drawScene() /
+// drawTopFlourish() / updateBottom(), which check alarmActive.
+void enterAlarm(const String& title, const String& body) {
+  alarmActive   = true;
+  alarmTitle    = title;
+  alarmBody     = body;
   bothDownSince = 0;
-  fogDirty     = true;             // render the static fog once
-
-  if (!moonBufReady)   computeMoonBuf();
-  if (!fogFieldReady)  computeFogField();
-
-  if (!wasActive) {
-    scrollActive = false;
-    page = PAGE_HOME;
-    // free the notification sprite to make room for the fog sprite
-    bodySpr.deleteSprite();
-    if (!fogSprReady) { fogSpr.setColorDepth(16); fogSpr.createSprite(FOG_W, FOG_H); fogSprReady = true; }
-    drawScene();                    // clean Home under the fog
-  }
-  // the premonition's text lives in the date band while the fog holds
-  paintBg(0, 146, SCR_W, SCR_H - 146);
-  drawBottomSparks();
-  tft.setFreeFont(&FreeSerifItalic9pt7b);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(C_CRIMSON_HI);
-  String band = String("a premonition:  ") + alarmTitle;
-  tft.drawString(band, SCR_W / 2, 157);
+  if (page != PAGE_HOME) { page = PAGE_HOME; }
+  scrollActive = false;
+  drawScene();                       // redraw Home with the warning flourish + reminder band
 }
 
 void dismissAlarm() {
-  // A premonition is only the fog -- it leaves no prayer light and is not stored
-  // as a revelation (prayer lights are for WhatsApp notifications only).
+  // A reminder is only shown while due -- it leaves no prayer light and is not
+  // stored (prayer lights are for WhatsApp messages only).
   alarmActive = false;
-  if (fogSprReady) { fogSpr.deleteSprite(); fogSprReady = false; }
-  bodySpr.createSprite(BODY_W, BODY_H);              // restore the notification sprite
   // swallow the release of the two held buttons so it can't trigger a normal action
   topPrev = (digitalRead(BTN_TOP_PIN) == LOW);
   botPrev = (digitalRead(BTN_BOTTOM_PIN) == LOW);
   topLongFired = botLongFired = true;
   page = PAGE_HOME;
-  drawScene();
+  drawScene();                       // back to gold flourish + date
   Serial.println("ALARM DISMISSED");
-}
-
-// rebuild the moon + halo region into the sprite, lay the static fog over it,
-// then push once (so nothing flickers). Holding both buttons thins the fog out.
-void renderAlarmFrame() {
-  uint32_t ms = millis();
-  const int mcx = MOON_X - FOG_X, mcy = MOON_Y - FOG_Y;   // moon center in-sprite
-
-  // 1) background gradient
-  for (int ry = 0; ry < FOG_H; ry++) fogSpr.drawFastHLine(0, ry, FOG_W, bgAt(FOG_Y + ry));
-  // 2) any stars that fall inside the region
-  for (int k = 0; k < NSTARS; k++) {
-    int sx = STARX[k] - FOG_X, sy = STARY[k] - FOG_Y;
-    if (sx >= 0 && sx < FOG_W && sy >= 0 && sy < FOG_H)
-      fogSpr.fillCircle(sx, sy, (k % 5 == 0) ? 2 : 1, C_STAR);
-  }
-  // 3) the cached moon
-  for (int dy = -MOON_R; dy <= MOON_R; dy++)
-    for (int dx = -MOON_R; dx <= MOON_R; dx++) {
-      uint16_t c = moonBuf[(dy + MOON_R) * MOON_D + (dx + MOON_R)];
-      if (c) fogSpr.drawPixel(mcx + dx, mcy + dy, c);
-    }
-  fogSpr.drawCircle(mcx, mcy, MOON_R, C_CRIMSON_DK);
-  fogSpr.drawCircle(mcx, mcy, MOON_R - 1, C_CRIMSON_DK);
-
-  // 4) the static fog bank, blended from the precomputed density field
-  float hold = (bothDownSince != 0) ? (float)(ms - bothDownSince) / (float)ALARM_DISMISS_MS : 0.0f;
-  if (hold > 1.0f) hold = 1.0f;
-  float opacity = 1.0f - hold;                 // holding both keys thins the fog away
-  const uint16_t fogc = tft.color565(104, 108, 122);   // dark cool mist
-  for (int sy = 0; sy < FOG_H; sy++) {
-    for (int sx = 0; sx < FOG_W; sx++) {
-      uint8_t av = fogA[sy * FOG_W + sx];
-      if (av == 0) continue;
-      float a = av * (1.0f / 255.0f) * opacity;
-      if (a <= 0.03f) continue;
-      uint16_t under = fogSpr.readPixel(sx, sy);
-      fogSpr.drawPixel(sx, sy, lerpC(under, fogc, a));
-    }
-  }
-
-  // 5) the clock, drawn on top so the time stays readable through the fog
-  String hhmm;
-  if (timeSynced) { time_t now = time(nullptr); struct tm t; gmtime_r(&now, &t);
-                    char b[8]; strftime(b, sizeof(b), "%H:%M", &t); hhmm = String(b); }
-  else            hhmm = "--:--";
-  fogSpr.setFreeFont(&FreeSerifBold24pt7b);
-  if (fogSpr.textWidth(hhmm) > 2 * MOON_R - 12) fogSpr.setFreeFont(&FreeSerifBold18pt7b);
-  fogSpr.setTextDatum(MC_DATUM);
-  fogSpr.setTextColor(C_CRIMSON_DK); fogSpr.drawString(hhmm, mcx + 2, mcy + 3);
-  fogSpr.setTextColor(C_GOLD);       fogSpr.drawString(hhmm, mcx, mcy);
-
-  fogSpr.pushSprite(FOG_X, FOG_Y);
 }
 
 // dismiss only when BOTH buttons are held continuously for ALARM_DISMISS_MS
@@ -825,7 +662,6 @@ void handleAlarmButtons() {
     if (bothDownSince == 0) bothDownSince = ms;
     if (ms - bothDownSince >= ALARM_DISMISS_MS) dismissAlarm();
   } else {
-    if (bothDownSince != 0) fogDirty = true;   // released early -> restore full fog once
     bothDownSince = 0;
   }
 }
@@ -845,8 +681,8 @@ void handleAlarm(String rest) {
   title.trim();
   if (title.length() == 0) title = "Reminder";
   body.replace(NLENC, '\n');
-  uint16_t col = hexColor(color, C_CRIMSON_HI);        // ominous crimson by default
-  enterAlarm(title, body, col);
+  (void)color;                                          // color field is unused now
+  enterAlarm(title, body);
   Serial.print("ALARM: "); Serial.println(title);
 }
 
@@ -863,9 +699,7 @@ void handleLine(String line) {
     settimeofday(&tv, nullptr);
     timeSynced = true;
     Serial.print("SYNCED "); Serial.println((unsigned long)epoch);
-    if (!wasSynced && !alarmActive) redrawCurrentPage();  // first sync draws the clock;
-    // (during a premonition the fog frame shows the live clock, and a redraw would
-    //  wipe the premonition's band text -- so leave the screen to renderAlarmFrame)
+    if (!wasSynced) redrawCurrentPage();   // first sync draws the clock; later resyncs stay quiet
     return;
   }
 
@@ -932,6 +766,8 @@ void setup() {
   C_CRATER     = tft.color565( 96,  14,  22);   // recessed crater shadow
   C_CRATER_LIT = tft.color565(190,  66,  60);   // crater lit rim
   C_CRATER_SH  = tft.color565( 58,   8,  12);   // crater drop shadow
+  C_REMIND     = tft.color565(120, 210, 255);   // pale spirit-blue: a reminder is due
+  C_REMIND_DK  = tft.color565( 40, 110, 150);
 
   bodySpr.setColorDepth(16);
   bodySpr.createSprite(BODY_W, BODY_H);
@@ -951,22 +787,10 @@ void loop() {
     }
   }
 
-  // a danger premonition takes over everything until both keys dispel it
-  if (alarmActive) {
-    handleAlarmButtons();
-    if (alarmActive) {                       // still up (not just dismissed)
-      uint32_t ms = millis();
-      // fog is static: render once when dirty, and continuously while holding
-      // both keys (so it visibly thins as it's dispelled)
-      bool holding = (bothDownSince != 0);
-      if ((fogDirty || holding) && ms - alarmFrameAt >= 45) {
-        alarmFrameAt = ms; renderAlarmFrame(); fogDirty = false;
-      }
-    }
-    return;
-  }
-
-  handleButtons();
+  // while a reminder is due, only hold-both dismisses it; normal navigation is
+  // suspended, but the Home clock and prayer lights keep updating below.
+  if (alarmActive) handleAlarmButtons();
+  else             handleButtons();
 
   // slow auto-scroll of a long notification body
   if (scrollActive) {
