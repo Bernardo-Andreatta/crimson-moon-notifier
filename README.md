@@ -136,7 +136,7 @@ python build_app.py
 ```
 
 That produces **`dist/Crimson Moon Reminders.exe`** — a small themed window to add reminders
-(text, time, repeat, color) and delete armed ones. The install folder is baked into the app,
+(text, time, repeat) and delete armed ones. The install folder is baked into the app,
 so you can move the `.exe` (Desktop, Start menu, taskbar) and it will still write reminders to
 this folder, where the bridge reads them. Prefer not to package? Run the same UI with
 `python reminders_ui.py`.
@@ -145,7 +145,7 @@ this folder, where the bridge reads them. Prefer not to package? Run the same UI
 
 ```bash
 python remind.py add "Take the potion" --in 30m
-python remind.py add "Ritual at dusk"  --at "18:00" --color FF4D6D
+python remind.py add "Ritual at dusk"  --at "18:00"
 python remind.py add "Stand-up"         --at "09:30" --repeat weekdays --title "Work"
 python remind.py list
 python remind.py rm 3

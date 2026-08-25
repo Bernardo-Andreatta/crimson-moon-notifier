@@ -4,7 +4,7 @@ The bridge (wa_bridge.py --watch) fires due reminders automatically; this tool
 just edits the store and can preview an alarm on the board.
 
     python remind.py add "Take the potion" --in 30m
-    python remind.py add "Ritual at dusk" --at "18:00" --color FF4D6D
+    python remind.py add "Ritual at dusk" --at "18:00"
     python remind.py add "Stand-up" --at "09:30" --repeat weekdays
     python remind.py list
     python remind.py rm 3
@@ -75,8 +75,7 @@ def cmd_add(args):
     if args.repeat not in R.REPEATS:
         print(f"error: --repeat must be one of {', '.join(R.REPEATS)}")
         return
-    r = R.add(args.text, when, title=args.title, color=args.color,
-              repeat=args.repeat)
+    r = R.add(args.text, when, title=args.title, repeat=args.repeat)
     rep = "" if r["repeat"] == "none" else f"  [{r['repeat']}]"
     print(f"#{r['id']}  {r['when'].replace('T', ' ')}{rep}  {r['title']}: "
           f"{r['text']}")
@@ -114,7 +113,7 @@ def cmd_rm(args):
 
 
 def cmd_test(args):
-    line = R.encode_alarm(args.title, args.text, args.color)
+    line = R.encode_alarm(args.title, args.text)
     send_now(line, args.port, args.baud)
 
 
@@ -129,7 +128,6 @@ def main():
     a.add_argument("--title", default="Reminder", help="short title")
     a.add_argument("--at", help="wall-clock time, e.g. '18:00' or '2026-08-24 18:00'")
     a.add_argument("--in", help="duration from now, e.g. 30m, 2h, 1h30m")
-    a.add_argument("--color", default=R.DEFAULT_COLOR, help="RRGGBB accent color")
     a.add_argument("--repeat", default="none",
                    help="none | daily | weekdays | weekly")
     a.set_defaults(func=cmd_add)
@@ -145,7 +143,6 @@ def main():
     t.add_argument("text", nargs="?", default="A premonition of danger.",
                    help="alarm text")
     t.add_argument("--title", default="Premonition")
-    t.add_argument("--color", default=R.DEFAULT_COLOR)
     t.set_defaults(func=cmd_test)
 
     args = p.parse_args()

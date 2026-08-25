@@ -7,8 +7,6 @@ this folder; the running bridge fires what's due within ~2 s.
     python reminders_ui.py
 """
 import tkinter as tk
-from datetime import datetime
-from tkinter import colorchooser
 
 import reminders as R
 
@@ -31,11 +29,10 @@ class App:
         root.configure(bg=BG)
         root.geometry("560x560")
         root.minsize(480, 420)
-        self.color = R.DEFAULT_COLOR
 
         tk.Label(root, text="◉  Danger Premonitions", bg=BG, fg=GOLD,
                  font=("Georgia", 16, "bold")).pack(anchor="w", padx=18, pady=(16, 2))
-        tk.Label(root, text="A reminder becomes a full-screen omen on the board when its time comes.",
+        tk.Label(root, text="When its time comes, fog gathers around the moon on the board until you dispel it.",
                  bg=BG, fg=DIM, font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(0, 10))
 
         # ---- new-reminder form ----
@@ -60,10 +57,6 @@ class App:
                      relief="flat", highlightthickness=0, font=("Segoe UI", 10), width=10)
         om["menu"].configure(bg=FIELD, fg=TEXT, activebackground=CRIM)
         om.pack(side="left")
-        self.swatch = tk.Button(rowr, text="  color  ", bg="#" + self.color, fg="#111",
-                                relief="flat", bd=0, cursor="hand2", command=self.pick,
-                                font=("Segoe UI", 9, "bold"))
-        self.swatch.pack(side="left", padx=10)
 
         form.grid_columnconfigure(1, weight=1)
 
@@ -97,13 +90,6 @@ class App:
                          font=("Segoe UI", 10, "bold"), padx=14, pady=6, cursor="hand2",
                          bd=0, highlightthickness=0)
 
-    def pick(self):
-        res = colorchooser.askcolor(color="#" + self.color, parent=self.root,
-                                    title="Pick an omen color")
-        if res and res[1]:
-            self.color = res[1][1:].upper()
-            self.swatch.configure(bg=res[1])
-
     def add(self):
         text = self.text.get().strip()
         if not text:
@@ -115,7 +101,7 @@ class App:
             self.status.configure(text=str(e))
             return
         R.add(text, when, title=self.title.get().strip() or "Reminder",
-              color=self.color, repeat=self.repeat.get())
+              repeat=self.repeat.get())
         self.status.configure(text=f"armed for {when.strftime('%d/%m %H:%M')} — bridge updates in ~2s.")
         self.text.delete(0, "end")
         self.refresh()

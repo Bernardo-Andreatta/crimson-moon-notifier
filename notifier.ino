@@ -84,26 +84,27 @@ bool     topPrev = false, botPrev = false, topLongFired = false, botLongFired = 
 uint32_t topDownAt = 0, botDownAt = 0;
 
 // ---------- danger premonition (fog around the moon) ----------
-// A reminder that has come due: pale fog gathers and slowly circles the moon
-// (some of it drifting across the face) on the Home screen. It clears only when
-// BOTH buttons are held for ALARM_DISMISS_MS -- holding thins the fog away.
+// A reminder that has come due: dense, static fog banks around the moon (some of
+// it across the face) on the Home screen. It clears only when BOTH buttons are
+// held for ALARM_DISMISS_MS -- holding thins the fog away.
 bool     alarmActive = false;               // a premonition is on the Home screen
 String   alarmTitle, alarmBody;
 uint16_t alarmColor = 0;
 uint32_t alarmBornAt = 0, alarmFrameAt = 0;
 uint32_t bothDownSince = 0;                 // 0 = both buttons not currently down
+bool     fogDirty = false;                  // needs a (re)render (static otherwise)
 static const uint32_t ALARM_DISMISS_MS = 1500;   // hold both this long to dispel
 
-// fog is rendered into one off-screen sprite covering the moon + a halo, so the
-// scene under it is rebuilt each frame (no flicker) from a cached moon bitmap.
-static const int FOG_X = 72, FOG_Y = 22, FOG_W = 176, FOG_H = 140;
+// fog is drawn into one off-screen sprite over a cached moon bitmap, then pushed
+// once (no flicker). Its bottom edge stops above the date band (FOG_Y+FOG_H<146).
+static const int FOG_X = 72, FOG_Y = 22, FOG_W = 176, FOG_H = 122;
 static const int MOON_D = 2 * MOON_R + 1;                 // moon bitmap side (109)
 uint16_t moonBuf[MOON_D * MOON_D];          // cached shaded moon (0 == transparent)
 bool     moonBufReady = false;
 TFT_eSprite fogSpr = TFT_eSprite(&tft);
 bool     fogSprReady = false;
-static const int NFOG = 14;
-struct Wisp { float ang0, spd, rf, rAmp, ph; int size; float op; };
+static const int NFOG = 18;
+struct Wisp { float ang, rf; int size; float op; };   // static geometry
 Wisp     wisps[NFOG];
 bool     wispsReady = false;
 
@@ -672,16 +673,15 @@ void computeMoonBuf() {
 }
 
 void initWisps() {
+  // static fog bank: radii interleaved across a few bands so the moon is
+  // encircled (rim + outer halo) with a few wisps crossing the face; angles are
+  // golden-angle scattered so it looks natural rather than gridded.
+  const float bands[4] = { 0.55f, 0.90f, 1.08f, 1.28f };
   for (int i = 0; i < NFOG; i++) {
-    wisps[i].ang0 = (float)i / NFOG * 6.2831853f + (random(100) / 100.0f);
-    wisps[i].spd  = 0.00013f + random(9) * 0.00001f;      // slow orbit (rad/ms)
-    // half of them drift across the face, half form the surrounding halo
-    wisps[i].rf   = (i % 2 == 0) ? (0.28f + random(45) / 100.0f)   // 0.28..0.73  (front)
-                                 : (0.98f + random(35) / 100.0f);  // 0.98..1.33  (halo)
-    wisps[i].rAmp = 3.0f + random(6);
-    wisps[i].ph   = random(628) / 100.0f;
-    wisps[i].size = 15 + random(9);                        // 15..23 px
-    wisps[i].op   = 0.34f + random(26) / 100.0f;           // 0.34..0.60
+    wisps[i].ang  = i * 2.39996323f;                       // golden angle (rad)
+    wisps[i].rf   = bands[i % 4];
+    wisps[i].size = 17 + (i % 3) * 4;                      // 17 / 21 / 25 px
+    wisps[i].op   = 0.66f + (i % 4) * 0.05f;               // 0.66..0.81 (dense)
   }
   wispsReady = true;
 }
@@ -695,6 +695,7 @@ void enterAlarm(const String& title, const String& body, uint16_t color) {
   alarmBornAt  = millis();
   alarmFrameAt = 0;                 // force an immediate first frame
   bothDownSince = 0;
+  fogDirty     = true;             // render the static fog once
 
   if (!moonBufReady) computeMoonBuf();
   if (!wispsReady)   initWisps();
@@ -732,9 +733,10 @@ void dismissAlarm() {
   Serial.println("ALARM DISMISSED");
 }
 
-// one soft fog blob, alpha-blended over whatever is already in the sprite
-void drawWisp(int cx, int cy, int rad, float alpha, uint32_t ms, float ph) {
-  uint16_t fogc = tft.color565(150, 156, 172);       // pale, faintly cool mist
+// one fog blob, alpha-blended over whatever is already in the sprite. Solid
+// core with a short rim (dense, not blurry).
+void drawWisp(int cx, int cy, int rad, float alpha) {
+  uint16_t fogc = tft.color565(178, 182, 196);       // dense pale mist
   float r2 = (float)(rad * rad);
   for (int wy = -rad; wy <= rad; wy++) {
     int y = cy + wy;
@@ -744,11 +746,9 @@ void drawWisp(int cx, int cy, int rad, float alpha, uint32_t ms, float ph) {
       if (x < 0 || x >= FOG_W) continue;
       float dd = (float)(wx * wx + wy * wy) / r2;
       if (dd > 1.0f) continue;
-      float prof = 1.0f - dd; prof *= prof;          // soft falloff
-      // a little turbulence so blobs look wispy, not like discs
-      float turb = 0.75f + 0.25f * sinf(wx * 0.5f + wy * 0.4f + ms * 0.002f + ph);
-      float a = alpha * prof * turb;
-      if (a <= 0.02f) continue;
+      float prof = (dd < 0.6f) ? 1.0f : (1.0f - (dd - 0.6f) / 0.4f);  // flat core, short rim
+      float a = alpha * prof;
+      if (a <= 0.03f) continue;
       if (a > 1.0f) a = 1.0f;
       uint16_t under = fogSpr.readPixel(x, y);
       fogSpr.drawPixel(x, y, lerpC(under, fogc, a));
@@ -756,7 +756,7 @@ void drawWisp(int cx, int cy, int rad, float alpha, uint32_t ms, float ph) {
   }
 }
 
-// rebuild the moon + halo region into the sprite, lay the swirling fog over it,
+// rebuild the moon + halo region into the sprite, lay the static fog over it,
 // then push once (so nothing flickers). Holding both buttons thins the fog out.
 void renderAlarmFrame() {
   uint32_t ms = millis();
@@ -778,7 +778,19 @@ void renderAlarmFrame() {
     }
   fogSpr.drawCircle(mcx, mcy, MOON_R, C_CRIMSON_DK);
   fogSpr.drawCircle(mcx, mcy, MOON_R - 1, C_CRIMSON_DK);
-  // 4) the live clock on the moon
+
+  // 4) the static fog: dense wisps banked around the moon, some across its face
+  float hold = (bothDownSince != 0) ? (float)(ms - bothDownSince) / (float)ALARM_DISMISS_MS : 0.0f;
+  if (hold > 1.0f) hold = 1.0f;
+  float opacity = 1.0f - hold;                 // holding both keys thins the fog away
+  for (int i = 0; i < NFOG; i++) {
+    Wisp& w = wisps[i];
+    int cx = mcx + (int)(cosf(w.ang) * w.rf * MOON_R);
+    int cy = mcy + (int)(sinf(w.ang) * w.rf * MOON_R * 0.82f);   // slightly flattened bank
+    drawWisp(cx, cy, w.size, opacity * w.op);
+  }
+
+  // 5) the clock, drawn on top so the time stays readable through the fog
   String hhmm;
   if (timeSynced) { time_t now = time(nullptr); struct tm t; gmtime_r(&now, &t);
                     char b[8]; strftime(b, sizeof(b), "%H:%M", &t); hhmm = String(b); }
@@ -788,19 +800,6 @@ void renderAlarmFrame() {
   fogSpr.setTextDatum(MC_DATUM);
   fogSpr.setTextColor(C_CRIMSON_DK); fogSpr.drawString(hhmm, mcx + 2, mcy + 3);
   fogSpr.setTextColor(C_GOLD);       fogSpr.drawString(hhmm, mcx, mcy);
-
-  // 5) the fog: wisps circling the moon, some crossing its face
-  float hold = (bothDownSince != 0) ? (float)(ms - bothDownSince) / (float)ALARM_DISMISS_MS : 0.0f;
-  if (hold > 1.0f) hold = 1.0f;
-  float opacity = 1.0f - hold;                 // holding both keys thins the fog away
-  for (int i = 0; i < NFOG; i++) {
-    Wisp& w = wisps[i];
-    float ang = w.ang0 + ms * w.spd;
-    float r = w.rf * MOON_R + w.rAmp * sinf(ms * 0.001f + w.ph);
-    int cx = mcx + (int)(cosf(ang) * r);
-    int cy = mcy + (int)(sinf(ang) * r * 0.82f);   // slightly flattened orbit
-    drawWisp(cx, cy, w.size, opacity * w.op, ms, w.ph);
-  }
 
   fogSpr.pushSprite(FOG_X, FOG_Y);
 }
@@ -813,6 +812,7 @@ void handleAlarmButtons() {
     if (bothDownSince == 0) bothDownSince = ms;
     if (ms - bothDownSince >= ALARM_DISMISS_MS) dismissAlarm();
   } else {
+    if (bothDownSince != 0) fogDirty = true;   // released early -> restore full fog once
     bothDownSince = 0;
   }
 }
@@ -943,7 +943,12 @@ void loop() {
     handleAlarmButtons();
     if (alarmActive) {                       // still up (not just dismissed)
       uint32_t ms = millis();
-      if (ms - alarmFrameAt >= 45) { alarmFrameAt = ms; renderAlarmFrame(); }
+      // fog is static: render once when dirty, and continuously while holding
+      // both keys (so it visibly thins as it's dispelled)
+      bool holding = (bothDownSince != 0);
+      if ((fogDirty || holding) && ms - alarmFrameAt >= 45) {
+        alarmFrameAt = ms; renderAlarmFrame(); fogDirty = false;
+      }
     }
     return;
   }
