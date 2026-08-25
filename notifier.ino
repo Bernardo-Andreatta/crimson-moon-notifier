@@ -103,7 +103,7 @@ uint16_t moonBuf[MOON_D * MOON_D];          // cached shaded moon (0 == transpar
 bool     moonBufReady = false;
 TFT_eSprite fogSpr = TFT_eSprite(&tft);
 bool     fogSprReady = false;
-static const int NFOG = 18;
+static const int NFOG = 30;
 struct Wisp { float ang, rf; int size; float op; };   // static geometry
 Wisp     wisps[NFOG];
 bool     wispsReady = false;
@@ -673,15 +673,14 @@ void computeMoonBuf() {
 }
 
 void initWisps() {
-  // static fog bank: radii interleaved across a few bands so the moon is
-  // encircled (rim + outer halo) with a few wisps crossing the face; angles are
-  // golden-angle scattered so it looks natural rather than gridded.
-  const float bands[4] = { 0.55f, 0.90f, 1.08f, 1.28f };
+  // a static fog RING encircling the moon: many small wisps evenly spaced around
+  // 360 deg, packed tightly at ~the moon's rim (two closely-offset radii) so they
+  // overlap into a smooth continuous band rather than a lumpy cloud.
   for (int i = 0; i < NFOG; i++) {
-    wisps[i].ang  = i * 2.39996323f;                       // golden angle (rad)
-    wisps[i].rf   = bands[i % 4];
-    wisps[i].size = 17 + (i % 3) * 4;                      // 17 / 21 / 25 px
-    wisps[i].op   = 0.66f + (i % 4) * 0.05f;               // 0.66..0.81 (dense)
+    wisps[i].ang  = 6.2831853f * i / NFOG;                 // even spacing -> ring
+    wisps[i].rf   = 1.00f + (i % 2) * 0.09f;               // 1.00 / 1.09 (thin band)
+    wisps[i].size = 14 + (i % 2) * 2;                      // 14 / 16 px (small = tidy ring)
+    wisps[i].op   = 0.74f + (i % 2) * 0.05f;               // 0.74 / 0.79 (dense)
   }
   wispsReady = true;
 }
@@ -719,11 +718,11 @@ void enterAlarm(const String& title, const String& body, uint16_t color) {
 }
 
 void dismissAlarm() {
+  // A premonition is only the fog -- it leaves no prayer light and is not stored
+  // as a revelation (prayer lights are for WhatsApp notifications only).
   alarmActive = false;
   if (fogSprReady) { fogSpr.deleteSprite(); fogSprReady = false; }
   bodySpr.createSprite(BODY_W, BODY_H);              // restore the notification sprite
-  pushNotif(alarmTitle, alarmBody, alarmColor, false);   // keep it as a stored revelation
-  rebuildOrder();
   // swallow the release of the two held buttons so it can't trigger a normal action
   topPrev = (digitalRead(BTN_TOP_PIN) == LOW);
   botPrev = (digitalRead(BTN_BOTTOM_PIN) == LOW);
