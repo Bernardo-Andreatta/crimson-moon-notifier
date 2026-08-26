@@ -13,6 +13,7 @@ board). Run with `python notifier_app.py`, or build a double-clickable exe with
 import json
 import os
 import tkinter as tk
+from datetime import datetime, timedelta
 from tkinter import colorchooser
 
 import reminders as R
@@ -38,14 +39,6 @@ def load_contacts():
             return c if c else [dict(d) for d in DEFAULT_CONTACTS]
     except Exception:
         return [dict(d) for d in DEFAULT_CONTACTS]
-
-
-def resolve_when(s):
-    """Accept a duration ('30m', '2h', '90') or a wall-clock time ('18:00')."""
-    try:
-        return R.parse_when(in_=s)
-    except ValueError:
-        return R.parse_when(at=s)
 
 
 class App:
@@ -101,19 +94,37 @@ class App:
         form.pack(fill="x", padx=12, pady=(0, 8))
         self.r_text = self._field(form, "Text", 0)
         self.r_title = self._field(form, "Title", 1, default="Reminder")
-        self.r_when = self._field(form, "When", 2)
-        self.r_when.insert(0, "30m")
-        tk.Label(form, text="e.g.  30m · 2h · 1h30m · 18:00 · 2026-08-24 18:00",
-                 bg=CARD, fg=DIM, font=("Segoe UI", 8)).grid(
-                     row=3, column=1, sticky="w", padx=8, pady=(0, 6))
+
+        # --- date + time picker (defaults to 30 min from now) ---
+        tk.Label(form, text="When", bg=CARD, fg=TEXT,
+                 font=("Segoe UI", 10)).grid(row=2, column=0, sticky="e", padx=(10, 6), pady=6)
+        when = tk.Frame(form, bg=CARD)
+        when.grid(row=2, column=1, sticky="w", padx=6, pady=6)
+        d = datetime.now() + timedelta(minutes=30)
+        self.sp_day = self._spin(when, 1, 31, d.day, pad=True)
+        tk.Label(when, text="/", bg=CARD, fg=DIM).pack(side="left", padx=1)
+        self.sp_mon = self._spin(when, 1, 12, d.month, pad=True)
+        tk.Label(when, text="/", bg=CARD, fg=DIM).pack(side="left", padx=1)
+        self.sp_year = self._spin(when, d.year, d.year + 5, d.year, width=5)
+        tk.Label(when, text="  at  ", bg=CARD, fg=DIM).pack(side="left")
+        self.sp_hour = self._spin(when, 0, 23, d.hour, wrap=True, pad=True)
+        tk.Label(when, text=":", bg=CARD, fg=GOLD, font=("Segoe UI", 12, "bold")).pack(side="left")
+        self.sp_min = self._spin(when, 0, 59, d.minute, wrap=True, pad=True)
+        self.r_weekday = tk.Label(when, text="", bg=CARD, fg=GOLD, font=("Segoe UI", 10, "bold"))
+        self.r_weekday.pack(side="left", padx=(12, 0))
+        for sp in (self.sp_day, self.sp_mon, self.sp_year, self.sp_hour, self.sp_min):
+            sp.configure(command=self._update_weekday)
+            sp.bind("<KeyRelease>", lambda e: self._update_weekday())
+        self._update_weekday()
+
         tk.Label(form, text="Repeat", bg=CARD, fg=TEXT,
-                 font=("Segoe UI", 10)).grid(row=4, column=0, sticky="e", padx=(10, 6), pady=6)
+                 font=("Segoe UI", 10)).grid(row=3, column=0, sticky="e", padx=(10, 6), pady=6)
         self.r_repeat = tk.StringVar(value="none")
         om = tk.OptionMenu(form, self.r_repeat, *R.REPEATS)
         om.configure(bg=FIELD, fg=TEXT, activebackground=FIELD, activeforeground=GOLD,
                      relief="flat", highlightthickness=0, font=("Segoe UI", 10), width=10)
         om["menu"].configure(bg=FIELD, fg=TEXT, activebackground=CRIM)
-        om.grid(row=4, column=1, sticky="w", padx=6, pady=6)
+        om.grid(row=3, column=1, sticky="w", padx=6, pady=6)
         form.grid_columnconfigure(1, weight=1)
 
         row = tk.Frame(root, bg=BG)
@@ -127,19 +138,31 @@ class App:
         self.r_list = tk.Frame(root, bg=BG)
         self.r_list.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
+    def _picked_dt(self):
+        """The datetime chosen in the picker, or None if invalid."""
+        try:
+            return datetime(int(self.sp_year.get()), int(self.sp_mon.get()),
+                            int(self.sp_day.get()), int(self.sp_hour.get()),
+                            int(self.sp_min.get()))
+        except (ValueError, TypeError):
+            return None
+
+    def _update_weekday(self):
+        dt = self._picked_dt()
+        self.r_weekday.configure(text=dt.strftime("%a") if dt else "—")
+
     def _add_reminder(self):
         text = self.r_text.get().strip()
         if not text:
             self.r_status.configure(text="give the reminder some text.")
             return
-        try:
-            when = resolve_when(self.r_when.get())
-        except ValueError as e:
-            self.r_status.configure(text=str(e))
+        when = self._picked_dt()
+        if when is None:
+            self.r_status.configure(text="that date/time isn't valid.")
             return
         R.add(text, when, title=self.r_title.get().strip() or "Reminder",
               repeat=self.r_repeat.get())
-        self.r_status.configure(text=f"armed for {when.strftime('%d/%m %H:%M')} — bridge updates in ~2s.")
+        self.r_status.configure(text=f"armed for {when.strftime('%a %d/%m %H:%M')} — bridge updates in ~2s.")
         self.r_text.delete(0, "end")
         self._refresh_reminders()
 
@@ -241,6 +264,19 @@ class App:
         self.c_status.configure(text=f"Saved {len(contacts)} contact(s) — the bridge updates within ~2s.")
 
     # ---------- shared widgets ----------
+    def _spin(self, parent, frm, to, value, width=3, wrap=False, pad=False):
+        kw = dict(from_=frm, to=to, width=width, wrap=wrap, justify="center",
+                  bg=FIELD, fg=TEXT, insertbackground=GOLD, buttonbackground=CARD,
+                  relief="flat", highlightthickness=1, highlightbackground="#26304d",
+                  highlightcolor=GOLD, font=("Segoe UI", 11))
+        if pad:
+            kw["format"] = "%02.0f"
+        sp = tk.Spinbox(parent, **kw)
+        sp.delete(0, "end")
+        sp.insert(0, ("%02d" % value) if pad else str(value))
+        sp.pack(side="left")
+        return sp
+
     def _field(self, parent, label, row, default=""):
         tk.Label(parent, text=label, bg=CARD, fg=TEXT,
                  font=("Segoe UI", 10)).grid(row=row, column=0, sticky="e", padx=(10, 6), pady=6)
