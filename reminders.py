@@ -49,6 +49,11 @@ def _base_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def home_path(name):
+    """A path to `name` in the shared install folder (config.json, reminders.json)."""
+    return os.path.join(_base_dir(), name)
+
+
 REMINDERS_PATH = os.path.join(_base_dir(), "reminders.json")
 
 # serial record separators (must match notifier.ino / wa_bridge.py)

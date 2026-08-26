@@ -1,19 +1,19 @@
-"""Build 'Crimson Moon Reminders.exe' from reminders_ui.py with PyInstaller.
+"""Build 'Crimson Moon Notifier.exe' from notifier_app.py with PyInstaller.
 
     pip install pyinstaller
     python build_app.py
 
-Produces dist/Crimson Moon Reminders.exe -- a double-clickable reminder app.
-It bakes this folder's path into the exe (via a generated _home.py) so the app
-writes reminders.json back here, next to the bridge, no matter where you move
-or pin the .exe.
+Produces dist/Crimson Moon Notifier.exe -- a double-clickable app for both
+reminders and WhatsApp contacts/colors. It bakes this folder's path into the exe
+(via a generated _home.py) so the app writes reminders.json and config.json back
+here, next to the bridge, no matter where you move or pin the .exe.
 """
 import os
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_NAME = "Crimson Moon Reminders"
+APP_NAME = "Crimson Moon Notifier"
 
 
 def main():
@@ -32,7 +32,7 @@ def main():
     icon = os.path.join(HERE, "moon.ico")
     if os.path.exists(icon):
         cmd += ["--icon", icon]
-    cmd.append(os.path.join(HERE, "reminders_ui.py"))
+    cmd.append(os.path.join(HERE, "notifier_app.py"))
 
     print("running:", " ".join(cmd))
     subprocess.run(cmd, cwd=HERE, check=True)

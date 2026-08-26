@@ -27,14 +27,14 @@ Windows Action Center ──► wa_bridge.py (PC) ──USB serial──► noti
   lights, button navigation.
 - **`wa_bridge.py`** — the PC bridge: reads WhatsApp desktop toasts via the Windows
   `UserNotificationListener`, keeps only whitelisted contacts, and streams them to the board.
-- **`settings_ui.py`** — a tiny Tkinter GUI to pick which contacts are allowed and their
-  light colors (writes `config.json`, which the bridge live-reloads).
+- **`notifier_app.py`** — the desktop app (Tkinter), with two tabs: **Reminders** (writes
+  `reminders.json`) and **Contacts** (pick which contacts light a prayer light and their colors,
+  writes `config.json`). The bridge live-reloads both.
 - **`notify.py`** — a manual sender for testing (send any title/message/color to the board).
-- **`reminders.py` / `remind.py` / `reminders_ui.py`** — the reminder store (module), a CLI,
-  and a Tkinter GUI. They write `reminders.json`; the bridge fires whatever is due as a
-  due reminder.
-- **`build_app.py`** (+ `moon.ico`) — packages `reminders_ui.py` into a standalone
-  `dist/Crimson Moon Reminders.exe` with PyInstaller.
+- **`reminders.py` / `remind.py`** — the reminder store (module) and a CLI alternative to the
+  Reminders tab; the bridge fires whatever is due.
+- **`build_app.py`** (+ `moon.ico`) — packages `notifier_app.py` into a standalone
+  `dist/Crimson Moon Notifier.exe` with PyInstaller.
 
 The board has no battery-backed clock, so the PC pushes the current time over serial; the
 clock re-syncs automatically whenever the bridge (re)connects.
@@ -79,9 +79,9 @@ pip install winsdk pyserial
 ```
 
 1. Copy `config.example.json` to **`config.json`** and edit it with your contact names
-   (exactly as they appear in WhatsApp) and light colors — or use the GUI:
+   (exactly as they appear in WhatsApp) and light colors — or use the app's **Contacts** tab:
    ```bash
-   python settings_ui.py
+   python notifier_app.py
    ```
 2. Run the bridge (first run pops a one-time Windows consent for notification access):
    ```bash
@@ -136,11 +136,11 @@ pip install pyinstaller
 python build_app.py
 ```
 
-That produces **`dist/Crimson Moon Reminders.exe`** — a small themed window to add reminders
-(text, time, repeat) and delete armed ones. The install folder is baked into the app,
-so you can move the `.exe` (Desktop, Start menu, taskbar) and it will still write reminders to
-this folder, where the bridge reads them. Prefer not to package? Run the same UI with
-`python reminders_ui.py`.
+That produces **`dist/Crimson Moon Notifier.exe`** — a themed window with two tabs: **Reminders**
+(add/remove reminders) and **Contacts** (toggle WhatsApp contacts and pick their prayer-light
+colors). The install folder is baked into the app, so you can move the `.exe` (Desktop, Start
+menu, taskbar) and it will still write `reminders.json` and `config.json` to this folder, where
+the bridge reads them. Prefer not to package? Run the same UI with `python notifier_app.py`.
 
 ### CLI (`remind.py`)
 
